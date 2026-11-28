@@ -14,7 +14,6 @@ import {
   InvalidPositionError,
   generatePositions,
   ok,
-  err,
   type BulkTaskItemResult,
   type BulkTaskOperation,
   type Result,
@@ -22,10 +21,13 @@ import {
 import { domainEvents } from '../events/bus.js';
 import type { TaskFieldChange } from '../events/types.js';
 import type { Tx } from './db.js';
-import { TaskError, isTaskError, toError } from './errors.js';
+import { attempt, toError } from '../workspace/errors.js';
+import { TaskError, isTaskError } from './errors.js';
 import { columnTail, lockColumn, placeTask } from './positions.js';
 import {
   applySetChanges,
+  emptyDiff,
+  hasSetChanges,
   recordTaskEvents,
   stateMetadata,
   stateSnapshots,
@@ -166,7 +168,7 @@ export class TaskBulkService {
   }
 
   async apply(input: BulkApplyInput): Promise<Result<BulkApplyResult, Error>> {
-    try {
+    return attempt(async () => {
       const taskIds = [...new Set(input.taskIds)];
       const { op } = input;
       const results: BulkTaskItemResult[] = [];
@@ -316,11 +318,7 @@ export class TaskBulkService {
               outcome.deleted ||
               outcome.restored ||
               outcome.changes.length > 0 ||
-              outcome.diff.addedAssigneeIds.length +
-                outcome.diff.removedAssigneeIds.length +
-                outcome.diff.addedLabelIds.length +
-                outcome.diff.removedLabelIds.length >
-                0;
+              hasSetChanges(outcome.diff);
             results.push({ taskId, status: changed ? 'updated' : 'unchanged' });
             if (changed) {
               outcomes.push({
@@ -354,9 +352,7 @@ export class TaskBulkService {
       this.emit(outcomes, fresh, input);
       const rekeyed = outcomes.some((o) => o.rekeyed);
       return ok({ results, tasks: fresh, workspaceId, rekeyed });
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   private emit(outcomes: TaskOutcome[], fresh: TaskWithRelations[], input: BulkApplyInput): void {
@@ -380,12 +376,7 @@ export class TaskBulkService {
       const task = byId.get(o.taskId);
       if (!task) continue;
       if (o.restored) domainEvents.emit('task.restored', { ...common, task });
-      const setChanged =
-        o.diff.addedAssigneeIds.length +
-          o.diff.removedAssigneeIds.length +
-          o.diff.addedLabelIds.length +
-          o.diff.removedLabelIds.length >
-        0;
+      const setChanged = hasSetChanges(o.diff);
       const onlyState = o.changes.length === 1 && o.changes[0]!.field === 'stateId' && !setChanged;
       if (onlyState) {
         domainEvents.emit('task.moved', {
@@ -413,8 +404,4 @@ export class TaskBulkService {
     }
     for (const column of rekeyed.values()) domainEvents.emit('tasks.rekeyed', column);
   }
-}
-
-function emptyDiff(): AssigneeLabelDiff {
-  return { addedAssigneeIds: [], removedAssigneeIds: [], addedLabelIds: [], removedLabelIds: [] };
 }

@@ -1,5 +1,5 @@
 /** Workspaces, members, invitations, workspace AI settings and MCP connections. */
-import type { ApiKeyProvider, WorkspaceAiSettings } from '@flowtask/shared';
+import type { ApiKeyProvider, CreateInvitationInput, WorkspaceAiSettings } from '@flowtask/shared';
 import { api, http, qs, type ApiEnvelope, type CursorMeta } from './http';
 import type {
   PublicInvitationDto,
@@ -71,11 +71,7 @@ export interface WorkspaceInvitation {
 
 export type PublicInvitation = PublicInvitationDto;
 
-export interface CreateInvitationInput {
-  email?: string | null;
-  role: 'admin' | 'member';
-  maxUses?: number | null;
-}
+export type { CreateInvitationInput };
 
 export const invitationApi = {
   list: (

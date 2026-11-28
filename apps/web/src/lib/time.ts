@@ -23,6 +23,19 @@ export function relativeTime(iso: string, now: number = Date.now()): string {
   return /^\d+[mhd]$/.test(short) ? `${short} ago` : short;
 }
 
+/** "Just now", "5 minutes ago", "1 hour ago", "3 days ago", then the locale date after 30 days. */
+export function longRelativeTime(iso: string, now: number = Date.now()): string {
+  const then = new Date(iso);
+  const minutes = Math.floor((now - then.getTime()) / MINUTE);
+  const hours = Math.floor(minutes / 60);
+  const days = Math.floor(hours / 24);
+  if (minutes < 1) return 'Just now';
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? '' : 's'} ago`;
+  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'} ago`;
+  if (days < 30) return `${days} day${days === 1 ? '' : 's'} ago`;
+  return then.toLocaleDateString();
+}
+
 /** Tomorrow at 09:00 local time (inbox "snooze until tomorrow"). */
 export function tomorrowMorning(now: Date = new Date()): Date {
   const next = new Date(now);

@@ -1,4 +1,3 @@
-import type { TaskPriority } from '@flowtask/shared';
 import type { TaskExternalLinkDto, TaskRefDto } from '../../../api/types';
 
 /**
@@ -35,21 +34,6 @@ export interface DetailState {
   color: string | null;
   category: string;
   position?: string;
-}
-
-export const taskKeyOf = (task: Pick<TaskDetail, 'project' | 'sequenceNumber'>): string =>
-  `${task.project.identifier}-${task.sequenceNumber}`;
-
-export const PRIORITY_OPTIONS: { value: TaskPriority; label: string }[] = [
-  { value: 'urgent', label: 'Urgent' },
-  { value: 'high', label: 'High' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'low', label: 'Low' },
-  { value: 'none', label: 'No priority' },
-];
-
-export function priorityLabel(priority: string | null | undefined): string {
-  return PRIORITY_OPTIONS.find((o) => o.value === priority)?.label ?? 'No priority';
 }
 
 /** Where to go when a related task is clicked (sheet swaps in place, page navigates). */

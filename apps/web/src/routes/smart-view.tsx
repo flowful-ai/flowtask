@@ -155,7 +155,7 @@ export function SmartViewPage() {
 
       {primaryActiveShare && (
         <ActiveShareBanner
-          shareUrl={`${window.location.origin}/share/${primaryActiveShare.token}`}
+          shareToken={primaryActiveShare.token}
           hasPassword={primaryActiveShare.hasPassword}
           expiresAt={primaryActiveShare.expiresAt}
           accessCount={primaryActiveShare.accessCount}

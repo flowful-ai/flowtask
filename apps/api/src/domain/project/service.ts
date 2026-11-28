@@ -1,7 +1,7 @@
 import { domainEvents } from '../events/bus.js';
 import { escapeLike } from '@flowtask/shared';
 import { eq, and, sql, desc, asc, like, inArray, SQL } from 'drizzle-orm';
-import type { Database } from '../../db/index.js';
+import type { Database, Project } from '../../db/index.js';
 import {
   projects,
   taskStates,
@@ -12,7 +12,7 @@ import {
   users,
   workspaceMembers,
 } from '../../db/index.js';
-import { generatePosition, positionAfter } from '@flowtask/shared';
+import { generatePosition, groupBy, positionAfter } from '@flowtask/shared';
 import { DEFAULT_TASK_STATES } from '@flowtask/shared';
 import type { Result } from '@flowtask/shared';
 import { ok, err } from '@flowtask/shared';
@@ -26,9 +26,19 @@ import type {
   LabelUpdateInput,
   ProjectListOptions,
 } from './types.js';
-import { DomainError, toError } from '../workspace/errors.js';
+import { DomainError, attempt } from '../workspace/errors.js';
 import { isUuid, projectAclAllows } from '../workspace/authorization.js';
 import { isAdminRole } from '../workspace/role-policy.js';
+
+/** The fields a task state or label update sets, or null when it sets none. */
+function nameColorPatch(
+  input: TaskStateUpdateInput | LabelUpdateInput
+): { name?: string; color?: string } | null {
+  const patch: { name?: string; color?: string } = {};
+  if (input.name !== undefined) patch.name = input.name;
+  if (input.color !== undefined) patch.color = input.color;
+  return Object.keys(patch).length > 0 ? patch : null;
+}
 
 export class ProjectService {
   constructor(private db: Database) {}
@@ -37,7 +47,7 @@ export class ProjectService {
    * Create a new project with default task states.
    */
   async create(input: ProjectCreateInput): Promise<Result<ProjectWithRelations, Error>> {
-    try {
+    return attempt(async () => {
       // Check for duplicate identifier
       const [existing] = await this.db
         .select({ id: projects.id })
@@ -93,61 +103,66 @@ export class ProjectService {
 
       await this.emitUpdated(project.id, true, input.workspaceId);
       return this.getById(project.id);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
    * Get a project by ID with all relations.
    */
   async getById(projectId: string): Promise<Result<ProjectWithRelations, Error>> {
-    try {
+    return attempt(async () => {
       if (!isUuid(projectId)) {
         return err(new DomainError('NOT_FOUND', 'Project not found'));
       }
-      const [project] = await this.db.select().from(projects).where(eq(projects.id, projectId));
+      const rows = await this.db.select().from(projects).where(eq(projects.id, projectId));
+      const [project] = await this.hydrate(rows);
 
       if (!project) {
         return err(new DomainError('NOT_FOUND', 'Project not found'));
       }
+      return ok(project);
+    });
+  }
 
-      // Get task states
-      const states = await this.db
+  /** Attach task states, labels, integrations and task counts to project rows. */
+  private async hydrate(rows: Project[]): Promise<ProjectWithRelations[]> {
+    const projectIds = rows.map((p) => p.id);
+    if (projectIds.length === 0) return [];
+
+    const [allStates, allLabels, allIntegrations, taskCounts] = await Promise.all([
+      this.db
         .select()
         .from(taskStates)
-        .where(eq(taskStates.projectId, projectId))
-        .orderBy(asc(taskStates.position));
-
-      // Get labels
-      const projectLabels = await this.db
+        .where(inArray(taskStates.projectId, projectIds))
+        .orderBy(asc(taskStates.position)),
+      this.db
         .select()
         .from(labels)
-        .where(eq(labels.projectId, projectId))
-        .orderBy(asc(labels.name));
-
-      // Get integrations
-      const integrations = await this.db
+        .where(inArray(labels.projectId, projectIds))
+        .orderBy(asc(labels.name)),
+      this.db
         .select()
         .from(projectIntegrations)
-        .where(eq(projectIntegrations.projectId, projectId));
-
-      // Get task count
-      const [countResult] = await this.db
-        .select({ count: sql<number>`COUNT(*)::int` })
+        .where(inArray(projectIntegrations.projectId, projectIds)),
+      this.db
+        .select({ projectId: tasks.projectId, count: sql<number>`COUNT(*)::int` })
         .from(tasks)
-        .where(eq(tasks.projectId, projectId));
+        .where(inArray(tasks.projectId, projectIds))
+        .groupBy(tasks.projectId),
+    ]);
 
-      return ok({
-        ...project,
-        taskStates: states,
-        labels: projectLabels,
-        integrations,
-        taskCount: countResult?.count ?? 0,
-      });
-    } catch (error) {
-      return err(toError(error));
-    }
+    const statesMap = groupBy(allStates, (s) => s.projectId);
+    const labelsMap = groupBy(allLabels, (l) => l.projectId);
+    const integrationsMap = groupBy(allIntegrations, (i) => i.projectId);
+    const taskCountMap = new Map(taskCounts.map((tc) => [tc.projectId, tc.count]));
+
+    return rows.map((project) => ({
+      ...project,
+      taskStates: statesMap.get(project.id) ?? [],
+      labels: labelsMap.get(project.id) ?? [],
+      integrations: integrationsMap.get(project.id) ?? [],
+      taskCount: taskCountMap.get(project.id) ?? 0,
+    }));
   }
 
   /**
@@ -157,7 +172,7 @@ export class ProjectService {
     projectId: string,
     input: ProjectUpdateInput
   ): Promise<Result<ProjectWithRelations, Error>> {
-    try {
+    return attempt(async () => {
       const updateData: Record<string, unknown> = {
         updatedAt: new Date(),
       };
@@ -179,32 +194,28 @@ export class ProjectService {
 
       await this.emitUpdated(projectId);
       return this.getById(projectId);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
    * Delete a project (cascades to all related data).
    */
   async delete(projectId: string): Promise<Result<void, Error>> {
-    try {
+    return attempt(async () => {
       const [deleted] = await this.db
         .delete(projects)
         .where(eq(projects.id, projectId))
         .returning({ workspaceId: projects.workspaceId });
       if (deleted) await this.emitUpdated(projectId, true, deleted.workspaceId);
       return ok(undefined);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
    * List projects with filtering.
    */
   async list(options: ProjectListOptions = {}): Promise<Result<ProjectWithRelations[], Error>> {
-    try {
+    return attempt(async () => {
       const { filters = {}, sortBy = 'name', sortOrder = 'asc' } = options;
 
       // Build where conditions
@@ -240,66 +251,6 @@ export class ProjectService {
         .where(whereClause)
         .orderBy(orderFn(sortColumn));
 
-      // Get all related data
-      const projectIds = projectRows.map((p) => p.id);
-
-      if (projectIds.length === 0) {
-        return ok([]);
-      }
-
-      // Get states, labels, integrations, and task counts — scoped to just the
-      // projects fetched above. Without these WHERE clauses every query scans
-      // and returns rows for every project across all workspaces.
-      const [allStates, allLabels, allIntegrations, taskCounts] = await Promise.all([
-        this.db
-          .select()
-          .from(taskStates)
-          .where(inArray(taskStates.projectId, projectIds))
-          .orderBy(asc(taskStates.position)),
-        this.db
-          .select()
-          .from(labels)
-          .where(inArray(labels.projectId, projectIds))
-          .orderBy(asc(labels.name)),
-        this.db
-          .select()
-          .from(projectIntegrations)
-          .where(inArray(projectIntegrations.projectId, projectIds)),
-        this.db
-          .select({ projectId: tasks.projectId, count: sql<number>`COUNT(*)::int` })
-          .from(tasks)
-          .where(inArray(tasks.projectId, projectIds))
-          .groupBy(tasks.projectId),
-      ]);
-
-      // Build maps
-      const statesMap = new Map<string, (typeof taskStates.$inferSelect)[]>();
-      const labelsMap = new Map<string, (typeof labels.$inferSelect)[]>();
-      const integrationsMap = new Map<string, (typeof projectIntegrations.$inferSelect)[]>();
-      const taskCountMap = new Map<string, number>();
-
-      for (const state of allStates) {
-        const existing = statesMap.get(state.projectId) || [];
-        existing.push(state);
-        statesMap.set(state.projectId, existing);
-      }
-
-      for (const label of allLabels) {
-        const existing = labelsMap.get(label.projectId) || [];
-        existing.push(label);
-        labelsMap.set(label.projectId, existing);
-      }
-
-      for (const integration of allIntegrations) {
-        const existing = integrationsMap.get(integration.projectId) || [];
-        existing.push(integration);
-        integrationsMap.set(integration.projectId, existing);
-      }
-
-      for (const tc of taskCounts) {
-        taskCountMap.set(tc.projectId, tc.count);
-      }
-
       // Filter by access control if userId and role are provided
       let filteredRows = projectRows;
       if (filters.userId && filters.workspaceRole && !isAdminRole(filters.workspaceRole)) {
@@ -327,19 +278,8 @@ export class ProjectService {
         }
       }
 
-      // Build result
-      const result: ProjectWithRelations[] = filteredRows.map((project) => ({
-        ...project,
-        taskStates: statesMap.get(project.id) || [],
-        labels: labelsMap.get(project.id) || [],
-        integrations: integrationsMap.get(project.id) || [],
-        taskCount: taskCountMap.get(project.id) ?? 0,
-      }));
-
-      return ok(result);
-    } catch (error) {
-      return err(toError(error));
-    }
+      return ok(await this.hydrate(filteredRows));
+    });
   }
 
   // === Task State Management ===
@@ -350,7 +290,7 @@ export class ProjectService {
   async createTaskState(
     input: TaskStateCreateInput
   ): Promise<Result<typeof taskStates.$inferSelect, Error>> {
-    try {
+    return attempt(async () => {
       // Get the last position
       const [lastState] = await this.db
         .select({ position: taskStates.position })
@@ -378,9 +318,7 @@ export class ProjectService {
 
       await this.emitUpdated(input.projectId);
       return ok(state);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -392,49 +330,29 @@ export class ProjectService {
     stateId: string,
     input: TaskStateUpdateInput
   ): Promise<Result<typeof taskStates.$inferSelect, Error>> {
-    try {
-      if (!isUuid(stateId)) {
-        return err(new DomainError('NOT_FOUND', 'Task state not found'));
-      }
-      const updateData: Partial<typeof taskStates.$inferInsert> = {};
-      if (input.name !== undefined) updateData.name = input.name;
-      if (input.color !== undefined) updateData.color = input.color;
-
-      const scope = and(eq(taskStates.id, stateId), eq(taskStates.projectId, projectId));
-      const [updated] =
-        Object.keys(updateData).length > 0
-          ? await this.db.update(taskStates).set(updateData).where(scope).returning()
-          : await this.db.select().from(taskStates).where(scope);
-
-      if (!updated) {
-        return err(new DomainError('NOT_FOUND', 'Task state not found'));
-      }
-
-      await this.emitUpdated(projectId);
-      return ok(updated);
-    } catch (error) {
-      return err(toError(error));
-    }
+    const scope = and(eq(taskStates.id, stateId), eq(taskStates.projectId, projectId));
+    const patch = nameColorPatch(input);
+    return this.writeProjectRow(projectId, stateId, 'Task state not found', async () => {
+      const [state] = patch
+        ? await this.db.update(taskStates).set(patch).where(scope).returning()
+        : await this.db.select().from(taskStates).where(scope);
+      return state;
+    });
   }
 
   /**
    * Delete a task state of `projectId` (its tasks get a null state).
    */
   async deleteTaskState(projectId: string, stateId: string): Promise<Result<void, Error>> {
-    try {
-      if (!isUuid(stateId)) {
-        return err(new DomainError('NOT_FOUND', 'Task state not found'));
-      }
-      const result = await this.db.transaction(async (tx) => {
-        const scope = and(eq(taskStates.id, stateId), eq(taskStates.projectId, projectId));
+    const scope = and(eq(taskStates.id, stateId), eq(taskStates.projectId, projectId));
+    const result = await this.writeProjectRow(projectId, stateId, 'Task state not found', () =>
+      this.db.transaction(async (tx) => {
         const [state] = await tx
           .select({ id: taskStates.id })
           .from(taskStates)
           .where(scope)
           .for('update');
-        if (!state) {
-          return err(new DomainError('NOT_FOUND', 'Task state not found'));
-        }
+        if (!state) return undefined;
         // Before the delete: the FK's ON DELETE SET NULL would leave nothing
         // matching `state_id = stateId` afterwards, and completedAt stale.
         await tx
@@ -442,13 +360,10 @@ export class ProjectService {
           .set({ stateId: null, completedAt: null })
           .where(eq(tasks.stateId, stateId));
         await tx.delete(taskStates).where(scope);
-        return ok(undefined);
-      });
-      if (result.ok) await this.emitUpdated(projectId);
-      return result;
-    } catch (error) {
-      return err(toError(error));
-    }
+        return state;
+      })
+    );
+    return result.ok ? ok(undefined) : result;
   }
 
   // === Label Management ===
@@ -457,7 +372,7 @@ export class ProjectService {
    * Create a new label.
    */
   async createLabel(input: LabelCreateInput): Promise<Result<typeof labels.$inferSelect, Error>> {
-    try {
+    return attempt(async () => {
       const [label] = await this.db
         .insert(labels)
         .values({
@@ -473,9 +388,7 @@ export class ProjectService {
 
       await this.emitUpdated(input.projectId);
       return ok(label);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -486,51 +399,47 @@ export class ProjectService {
     labelId: string,
     input: LabelUpdateInput
   ): Promise<Result<typeof labels.$inferSelect, Error>> {
-    try {
-      if (!isUuid(labelId)) {
-        return err(new DomainError('NOT_FOUND', 'Label not found'));
-      }
-      const updateData: Partial<typeof labels.$inferInsert> = {};
-      if (input.name !== undefined) updateData.name = input.name;
-      if (input.color !== undefined) updateData.color = input.color;
-
-      const scope = and(eq(labels.id, labelId), eq(labels.projectId, projectId));
-      const [updated] =
-        Object.keys(updateData).length > 0
-          ? await this.db.update(labels).set(updateData).where(scope).returning()
-          : await this.db.select().from(labels).where(scope);
-
-      if (!updated) {
-        return err(new DomainError('NOT_FOUND', 'Label not found'));
-      }
-
-      await this.emitUpdated(projectId);
-      return ok(updated);
-    } catch (error) {
-      return err(toError(error));
-    }
+    const scope = and(eq(labels.id, labelId), eq(labels.projectId, projectId));
+    const patch = nameColorPatch(input);
+    return this.writeProjectRow(projectId, labelId, 'Label not found', async () => {
+      const [label] = patch
+        ? await this.db.update(labels).set(patch).where(scope).returning()
+        : await this.db.select().from(labels).where(scope);
+      return label;
+    });
   }
 
   /**
    * Delete a label of `projectId` (removes it from all tasks).
    */
   async deleteLabel(projectId: string, labelId: string): Promise<Result<void, Error>> {
-    try {
-      if (!isUuid(labelId)) {
-        return err(new DomainError('NOT_FOUND', 'Label not found'));
-      }
+    const result = await this.writeProjectRow(projectId, labelId, 'Label not found', async () => {
       const [deleted] = await this.db
         .delete(labels)
         .where(and(eq(labels.id, labelId), eq(labels.projectId, projectId)))
         .returning({ id: labels.id });
-      if (!deleted) {
-        return err(new DomainError('NOT_FOUND', 'Label not found'));
-      }
+      return deleted;
+    });
+    return result.ok ? ok(undefined) : result;
+  }
+
+  /**
+   * Run `write` on one task state or label of `projectId`. A malformed id, or
+   * a row `write` does not find (undefined), is NOT_FOUND with `notFound`;
+   * otherwise `project.updated` is emitted and the row returned.
+   */
+  private async writeProjectRow<T>(
+    projectId: string,
+    id: string,
+    notFound: string,
+    write: () => Promise<T | undefined>
+  ): Promise<Result<T, Error>> {
+    return attempt(async () => {
+      const row = isUuid(id) ? await write() : undefined;
+      if (row === undefined) return err(new DomainError('NOT_FOUND', notFound));
       await this.emitUpdated(projectId);
-      return ok(undefined);
-    } catch (error) {
-      return err(toError(error));
-    }
+      return ok(row);
+    });
   }
 
   // === Access Control ===
@@ -575,7 +484,7 @@ export class ProjectService {
       Error
     >
   > {
-    try {
+    return attempt(async () => {
       const rows = await this.db
         .select({
           id: projectMembers.id,
@@ -594,9 +503,7 @@ export class ProjectService {
         .where(eq(projectMembers.projectId, projectId));
 
       return ok(rows);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -608,7 +515,7 @@ export class ProjectService {
     access: 'all' | 'admin' | 'members',
     userIds?: string[]
   ): Promise<Result<void, Error>> {
-    try {
+    return attempt(async () => {
       const uniqueUserIds = [...new Set(userIds ?? [])];
       if (access === 'members' && uniqueUserIds.length > 0) {
         const [project] = await this.db
@@ -657,8 +564,6 @@ export class ProjectService {
 
       await this.emitUpdated(projectId, true);
       return ok(undefined);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 }

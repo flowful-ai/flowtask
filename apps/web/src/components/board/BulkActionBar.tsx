@@ -26,7 +26,8 @@ import {
   PopoverTrigger,
   toast,
 } from '../ui';
-import { PRIORITY_LABELS, PRIORITY_VALUES } from './filters';
+import { PRIORITY_OPTIONS, priorityLabel } from '../../lib/priority';
+import { STATE_CATEGORIES, stateCategoryLabel } from '../../lib/state-category';
 import { PriorityIcon } from './PriorityIcon';
 import type { BulkPicker } from './useBoardKeyboard';
 
@@ -69,13 +70,6 @@ export interface BulkActionBarProps {
   /** Single deletes use the undo toast instead of a confirmation. */
   onDeleteOne: (taskId: string) => void;
 }
-
-const CATEGORY_ORDER = ['backlog', 'in_progress', 'done'];
-const CATEGORY_NAMES: Record<string, string> = {
-  backlog: 'Backlog',
-  in_progress: 'In progress',
-  done: 'Done',
-};
 
 interface StatusOption {
   key: string;
@@ -177,14 +171,14 @@ export function BulkActionBar({
         .filter((s) => !s.projectId || s.projectId === projectId)
         .map((s) => ({ key: s.id, name: s.name, color: s.color, stateFor: () => s.id }));
     }
-    const categories = CATEGORY_ORDER.filter((category) =>
+    const categories = STATE_CATEGORIES.filter((category) =>
       projectIds.every((projectId) =>
         states.some((s) => s.projectId === projectId && s.category === category)
       )
     );
     return categories.map((category) => ({
       key: category,
-      name: CATEGORY_NAMES[category] ?? category,
+      name: stateCategoryLabel(category),
       color: states.find((s) => s.category === category)?.color ?? null,
       stateFor: (projectId) =>
         states.find((s) => s.projectId === projectId && s.category === category)?.id ?? null,
@@ -210,7 +204,7 @@ export function BulkActionBar({
   };
 
   const applyPriority = (priority: TaskPriority) => {
-    void run(`Priority → ${PRIORITY_LABELS[priority]}`, [
+    void run(`Priority → ${priorityLabel(priority)}`, [
       { taskIds: ids, op: { priority: priority === 'none' ? null : priority } },
     ]);
   };
@@ -337,13 +331,13 @@ export function BulkActionBar({
             <BarButton label="Priority" shortcut="P" />
           </DropdownMenuTrigger>
           <DropdownMenuContent side="top" align="start" aria-label="Set priority">
-            {PRIORITY_VALUES.map((priority) => (
+            {PRIORITY_OPTIONS.map(({ value: priority, label }) => (
               <DropdownMenuItem
                 key={priority}
                 icon={<PriorityIcon priority={priority} />}
                 onSelect={() => applyPriority(priority)}
               >
-                {PRIORITY_LABELS[priority]}
+                {label}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>

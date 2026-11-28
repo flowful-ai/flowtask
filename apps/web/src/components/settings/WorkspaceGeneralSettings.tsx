@@ -11,18 +11,13 @@ import {
 } from '../../hooks/queries';
 import {
   MAX_NAME_LENGTH,
+  ROLE_LABELS,
   canEditWorkspace,
   canLeaveWorkspace,
   validateName,
 } from '../../lib/account';
 import { useAuthStore } from '../../stores/auth';
 import { Button, Card, ConfirmDialog, Field, Input, Panel, Spinner, toast } from '../ui';
-
-const ROLE_LABELS: Record<WorkspaceRole, string> = {
-  owner: 'Owner',
-  admin: 'Admin',
-  member: 'Member',
-};
 
 export function WorkspaceGeneralSettings() {
   const { workspace, isLoading } = useCurrentWorkspace();
@@ -206,7 +201,7 @@ function DangerZone({ workspace, role }: { workspace: WorkspaceDetailDto; role: 
 
       <ConfirmDialog
         open={dialog === 'leave'}
-        onOpenChange={(open) => setDialog(open ? 'leave' : null)}
+        onClose={() => setDialog(null)}
         title={`Leave "${workspace.name}"?`}
         description="You lose access right away. An owner or admin has to invite you to come back."
         confirmLabel="Leave workspace"
@@ -221,7 +216,7 @@ function DangerZone({ workspace, role }: { workspace: WorkspaceDetailDto; role: 
 
       <ConfirmDialog
         open={dialog === 'delete'}
-        onOpenChange={(open) => setDialog(open ? 'delete' : null)}
+        onClose={() => setDialog(null)}
         title={`Delete "${workspace.name}"?`}
         description="Every project, task, comment and view in it is deleted for all members. This cannot be undone."
         confirmLabel="Delete workspace"

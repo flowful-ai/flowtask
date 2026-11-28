@@ -7,6 +7,7 @@ import { tasksApi, trashApi } from '../api/tasks';
 import { queryKeys } from '../api/queryKeys';
 import type { TaskDto } from '../api/types';
 import { useProject, useRestoreTask, useTrash } from '../hooks/queries';
+import { taskKeyOf } from '../components/task-display/TaskCard';
 import {
   Button,
   Card,
@@ -45,7 +46,7 @@ function TrashRow({
   restoring: boolean;
 }) {
   const deletedBy = useDeletedBy(task.id);
-  const key = task.key ?? `${task.project.identifier}-${task.sequenceNumber}`;
+  const key = taskKeyOf(task);
   return (
     <li className="flex items-center gap-3 px-4 py-3">
       <span className="w-16 shrink-0 font-mono text-xs text-neutral-500">{key}</span>

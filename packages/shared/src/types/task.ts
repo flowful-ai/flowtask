@@ -199,6 +199,8 @@ export const AddTaskRelationSchema = z.object({
   direction: z.enum(['outgoing', 'incoming']).default('outgoing'),
 });
 export type AddTaskRelation = z.infer<typeof AddTaskRelationSchema>;
+/** Request body (`direction` optional). */
+export type AddTaskRelationInput = z.input<typeof AddTaskRelationSchema>;
 
 // ============ Bulk operations ============
 

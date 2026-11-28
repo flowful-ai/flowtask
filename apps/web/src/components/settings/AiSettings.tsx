@@ -27,7 +27,9 @@ import {
   Textarea,
   toast,
 } from '../ui';
-import { AVAILABLE_PERMISSIONS } from '../../lib/agent-tools';
+import type { AgentTool } from '@flowtask/shared';
+import { AVAILABLE_PERMISSIONS, isAgentTool } from '../../lib/agent-tools';
+import { toggleValue } from '../../lib/array';
 
 const API_KEY_PROVIDERS: {
   provider: ApiKeyProvider;
@@ -72,13 +74,13 @@ const EMPTY_PROVIDER_INPUTS: Record<ApiKeyProvider, string> = {
   google: '',
   openrouter: '',
 };
-const DEFAULT_AGENT_TOOLS = ['query_tasks', 'get_task', 'list_projects'];
+const DEFAULT_AGENT_TOOLS: readonly AgentTool[] = ['query_tasks', 'get_task', 'list_projects'];
 
 interface AgentFormState {
   name: string;
   model: string;
   systemPrompt: string;
-  tools: string[];
+  tools: AgentTool[];
   requestsPerMinute: string;
   tokensPerDay: string;
   isActive: boolean;
@@ -186,7 +188,8 @@ export function AiSettings() {
         name: detail.name,
         model: detail.model,
         systemPrompt: detail.systemPrompt ?? '',
-        tools: detail.tools.length > 0 ? detail.tools : [...DEFAULT_AGENT_TOOLS],
+        tools:
+          detail.tools.length > 0 ? detail.tools.filter(isAgentTool) : [...DEFAULT_AGENT_TOOLS],
         requestsPerMinute: String(detail.requestsPerMinute),
         tokensPerDay: String(detail.tokensPerDay),
         isActive: detail.isActive,
@@ -479,14 +482,7 @@ export function AiSettings() {
                 >
                   <Checkbox
                     checked={agentForm.tools.includes(tool.id)}
-                    onChange={() =>
-                      setField(
-                        'tools',
-                        agentForm.tools.includes(tool.id)
-                          ? agentForm.tools.filter((id) => id !== tool.id)
-                          : [...agentForm.tools, tool.id]
-                      )
-                    }
+                    onChange={() => setField('tools', toggleValue(agentForm.tools, tool.id))}
                   />
                   <span>{tool.label}</span>
                 </label>
@@ -558,9 +554,7 @@ export function AiSettings() {
 
       <ConfirmDialog
         open={deletingAgent !== null}
-        onOpenChange={(open) => {
-          if (!open) setDeletingAgent(null);
-        }}
+        onClose={() => setDeletingAgent(null)}
         title={`Delete agent "${deletingAgent?.name ?? ''}"?`}
         description="This action cannot be undone."
         confirmLabel="Delete"
@@ -571,9 +565,7 @@ export function AiSettings() {
       />
       <ConfirmDialog
         open={deletingKey !== null}
-        onOpenChange={(open) => {
-          if (!open) setDeletingKey(null);
-        }}
+        onClose={() => setDeletingKey(null)}
         title={`Delete the ${deletingKey?.toUpperCase() ?? ''} API key?`}
         description="Agents using this provider stop working until a new key is saved."
         confirmLabel="Delete"

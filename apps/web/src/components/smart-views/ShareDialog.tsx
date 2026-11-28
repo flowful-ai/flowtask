@@ -17,6 +17,11 @@ import clsx from 'clsx';
 
 import type { CreatePublicShareInput, PublicShareDto } from '../../api/types';
 import { Button, Checkbox, ConfirmDialog, Dialog, Field, IconButton, Input, Panel } from '../ui';
+import { useCopyToClipboard } from '../../lib/useCopyToClipboard';
+
+function publicShareUrl(token: string): string {
+  return `${window.location.origin}/share/${token}`;
+}
 
 /** A public share as returned to its owner. */
 export type PublicShare = PublicShareDto;
@@ -44,7 +49,7 @@ export function ShareButton({ hasActiveShares, onClick }: ShareButtonProps) {
 }
 
 interface ActiveShareBannerProps {
-  shareUrl: string;
+  shareToken: string;
   hasPassword: boolean;
   expiresAt: string | null;
   accessCount: number;
@@ -53,20 +58,15 @@ interface ActiveShareBannerProps {
 }
 
 export function ActiveShareBanner({
-  shareUrl,
+  shareToken,
   hasPassword,
   expiresAt,
   accessCount,
   maxAccessCount,
   onManage,
 }: ActiveShareBannerProps) {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = async () => {
-    await navigator.clipboard.writeText(shareUrl);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
+  const { isCopied, copy } = useCopyToClipboard();
+  const copied = isCopied();
 
   const isExpired = expiresAt ? new Date(expiresAt) < new Date() : false;
   const isMaxedOut = maxAccessCount !== null && accessCount >= maxAccessCount;
@@ -122,7 +122,7 @@ export function ActiveShareBanner({
       <div className="flex items-center gap-2">
         <Button
           variant="secondary"
-          onClick={handleCopy}
+          onClick={() => void copy(publicShareUrl(shareToken))}
           className={clsx(copied && 'bg-green-100 text-green-700 border-green-200')}
           disabled={isExpired || isMaxedOut}
           leadingIcon={copied ? <Check /> : <Copy />}
@@ -172,7 +172,7 @@ export function ShareDialog({
   const [expiresAt, setExpiresAt] = useState('');
   const [maxAccessCount, setMaxAccessCount] = useState('');
   const [showExternalLinks, setShowExternalLinks] = useState(false);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const { isCopied, copy } = useCopyToClipboard();
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const activeShares = publicShares.filter((s) => s.isActive);
@@ -195,15 +195,6 @@ export function ShareDialog({
     onCreate(data);
   };
 
-  const handleCopyLink = async (token: string, shareId: string) => {
-    const url = `${window.location.origin}/share/${token}`;
-    await navigator.clipboard.writeText(url);
-    setCopiedId(shareId);
-    setTimeout(() => setCopiedId(null), 2000);
-  };
-
-  const getShareUrl = (token: string) => `${window.location.origin}/share/${token}`;
-
   const isShareExpired = (share: PublicShare) =>
     share.expiresAt ? new Date(share.expiresAt) < new Date() : false;
 
@@ -214,9 +205,7 @@ export function ShareDialog({
     <>
       <Dialog
         open
-        onOpenChange={(open) => {
-          if (!open) onClose();
-        }}
+        onClose={onClose}
         title={
           <span className="flex items-center gap-2">
             <Share2 className="w-5 h-5 text-neutral-600" aria-hidden />
@@ -300,7 +289,9 @@ export function ShareDialog({
                       </div>
                       <div className="mt-1 flex items-center gap-1 text-xs text-neutral-500">
                         <LinkIcon className="w-3 h-3" />
-                        <span className="truncate max-w-[250px]">{getShareUrl(share.token)}</span>
+                        <span className="truncate max-w-[250px]">
+                          {publicShareUrl(share.token)}
+                        </span>
                       </div>
                       <div className="mt-2 flex items-center gap-3 text-xs text-neutral-500">
                         <span className="flex items-center gap-1">
@@ -324,12 +315,12 @@ export function ShareDialog({
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() => handleCopyLink(share.token, share.id)}
+                      onClick={() => void copy(publicShareUrl(share.token), share.id)}
                       disabled={expired || maxedOut}
-                      className={clsx(copiedId === share.id && 'bg-green-100 text-green-700')}
-                      leadingIcon={copiedId === share.id ? <Check /> : <Copy />}
+                      className={clsx(isCopied(share.id) && 'bg-green-100 text-green-700')}
+                      leadingIcon={isCopied(share.id) ? <Check /> : <Copy />}
                     >
-                      {copiedId === share.id ? 'Copied' : 'Copy link'}
+                      {isCopied(share.id) ? 'Copied' : 'Copy link'}
                     </Button>
                     <Button
                       variant="ghost"
@@ -471,9 +462,7 @@ export function ShareDialog({
 
       <ConfirmDialog
         open={confirmDeleteId !== null}
-        onOpenChange={(open) => {
-          if (!open) setConfirmDeleteId(null);
-        }}
+        onClose={() => setConfirmDeleteId(null)}
         variant="danger"
         title="Delete share link?"
         description="Anyone using this link will no longer be able to access the view."

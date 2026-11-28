@@ -1,14 +1,8 @@
 import { useState, useEffect } from 'react';
-import type { TaskPriority } from '@flowtask/shared';
 import { useAuthStore } from '../../stores/auth';
 import { useCreateTask, useGitHubIntegration, useTask, useUpdateTask } from '../../hooks/queries';
+import { PRIORITY_OPTIONS, isTaskPriority } from '../../lib/priority';
 import { Button, Checkbox, Dialog, Field, Input, Select, Textarea } from '../ui';
-
-const PRIORITIES: readonly TaskPriority[] = ['urgent', 'high', 'medium', 'low', 'none'];
-
-export function isTaskPriority(value: string): value is TaskPriority {
-  return PRIORITIES.some((p) => p === value);
-}
 
 interface TaskModalProps {
   taskId?: string;
@@ -106,9 +100,7 @@ export function TaskModal({
   return (
     <Dialog
       open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
+      onClose={onClose}
       title={isEditing ? 'Edit task' : 'New task'}
       size="lg"
       dismissible={!isLoading}
@@ -149,10 +141,11 @@ export function TaskModal({
           <Field label="Priority" id="task-priority">
             <Select value={priority} onChange={(e) => setPriority(e.target.value)}>
               <option value="">No priority</option>
-              <option value="urgent">Urgent</option>
-              <option value="high">High</option>
-              <option value="medium">Medium</option>
-              <option value="low">Low</option>
+              {PRIORITY_OPTIONS.filter((o) => o.value !== 'none').map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
             </Select>
           </Field>
         </div>

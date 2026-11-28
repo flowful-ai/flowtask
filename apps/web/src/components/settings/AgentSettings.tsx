@@ -21,22 +21,9 @@ import {
   toast,
 } from '../ui';
 import { AVAILABLE_PERMISSIONS } from '../../lib/agent-tools';
-
-function formatRelativeTime(dateStr: string | null): string {
-  if (!dateStr) return 'Never';
-  const date = new Date(dateStr);
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffMins = Math.floor(diffMs / 60000);
-  const diffHours = Math.floor(diffMins / 60);
-  const diffDays = Math.floor(diffHours / 24);
-
-  if (diffMins < 1) return 'Just now';
-  if (diffMins < 60) return `${diffMins} minute${diffMins === 1 ? '' : 's'} ago`;
-  if (diffHours < 24) return `${diffHours} hour${diffHours === 1 ? '' : 's'} ago`;
-  if (diffDays < 30) return `${diffDays} day${diffDays === 1 ? '' : 's'} ago`;
-  return date.toLocaleDateString();
-}
+import { toggleValue } from '../../lib/array';
+import { longRelativeTime } from '../../lib/time';
+import { useCopyToClipboard } from '../../lib/useCopyToClipboard';
 
 interface ScopeEditorDialogProps {
   connection: McpOAuthConnection;
@@ -49,11 +36,7 @@ function ScopeEditorDialog({ connection, onClose, onSave, isSaving }: ScopeEdito
   const [toolScopes, setToolScopes] = useState<string[]>(connection.toolScopes);
   const [error, setError] = useState<string | null>(null);
 
-  const toggleScope = (scopeId: string) => {
-    setToolScopes((prev) =>
-      prev.includes(scopeId) ? prev.filter((id) => id !== scopeId) : [...prev, scopeId]
-    );
-  };
+  const toggleScope = (scopeId: string) => setToolScopes((prev) => toggleValue(prev, scopeId));
 
   const handleSave = () => {
     if (toolScopes.length === 0) {
@@ -68,9 +51,7 @@ function ScopeEditorDialog({ connection, onClose, onSave, isSaving }: ScopeEdito
   return (
     <Dialog
       open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
+      onClose={onClose}
       title="Edit MCP tool scopes"
       description={`${connection.clientName} (${connection.clientId})`}
       size="lg"
@@ -155,8 +136,11 @@ function ConnectionCard({ connection, onEditScopes, onDelete }: ConnectionCardPr
           </span>{' '}
           ({connection.grantedByRole})
         </div>
-        <div>Updated: {formatRelativeTime(connection.updatedAt)}</div>
-        <div>Last activity: {formatRelativeTime(connection.lastActivityAt)}</div>
+        <div>Updated: {longRelativeTime(connection.updatedAt)}</div>
+        <div>
+          Last activity:{' '}
+          {connection.lastActivityAt ? longRelativeTime(connection.lastActivityAt) : 'Never'}
+        </div>
       </div>
 
       <div className="mt-4 pt-4 border-t border-neutral-100 flex gap-2">
@@ -188,7 +172,10 @@ function ConnectionCard({ connection, onEditScopes, onDelete }: ConnectionCardPr
 }
 
 function ConnectGuide() {
-  const [copied, setCopied] = useState<string | null>(null);
+  const { isCopied, copy } = useCopyToClipboard({
+    timeoutMs: 1500,
+    errorMessage: 'Could not copy to the clipboard',
+  });
   const origin = window.location.origin;
 
   const values = useMemo(
@@ -203,17 +190,6 @@ function ConnectGuide() {
     () => `claude mcp add --transport http [CustomeTokenName] ${values.mcpUrl}`,
     [values.mcpUrl]
   );
-
-  const copy = async (key: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-    } catch {
-      toast.error('Could not copy to the clipboard');
-      return;
-    }
-    setCopied(key);
-    setTimeout(() => setCopied(null), 1500);
-  };
 
   return (
     <Card title="How to connect ChatGPT / Claude" icon={<Link2 className="text-primary-600" />}>
@@ -237,9 +213,9 @@ function ConnectGuide() {
             {claudeCodeCommand}
           </code>
           <IconButton
-            label={copied === 'claude-cli' ? 'Copied' : 'Copy command'}
-            onClick={() => void copy('claude-cli', claudeCodeCommand)}
-            icon={copied === 'claude-cli' ? <Check className="text-green-600" /> : <Copy />}
+            label={isCopied('claude-cli') ? 'Copied' : 'Copy command'}
+            onClick={() => void copy(claudeCodeCommand, 'claude-cli')}
+            icon={isCopied('claude-cli') ? <Check className="text-green-600" /> : <Copy />}
           />
         </div>
       </div>
@@ -259,9 +235,9 @@ function ConnectGuide() {
               {item.value}
             </code>
             <IconButton
-              label={copied === item.key ? 'Copied' : `Copy ${item.label}`}
-              onClick={() => void copy(item.key, item.value)}
-              icon={copied === item.key ? <Check className="text-green-600" /> : <Copy />}
+              label={isCopied(item.key) ? 'Copied' : `Copy ${item.label}`}
+              onClick={() => void copy(item.value, item.key)}
+              icon={isCopied(item.key) ? <Check className="text-green-600" /> : <Copy />}
             />
           </div>
         ))}

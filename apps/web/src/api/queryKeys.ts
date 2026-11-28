@@ -74,7 +74,7 @@ export const queryKeys = {
     all: ['projects'] as const,
     lists: () => ['projects', 'list'] as const,
     list: (workspaceId: string) => ['projects', 'list', workspaceId] as const,
-    /** Project with taskStates and labels: also the source of useProjectStates/useProjectLabels. */
+    /** Project with taskStates and labels. */
     detail: (projectId: string) => ['projects', 'detail', projectId] as const,
     permissions: (projectId: string) => ['projects', 'permissions', projectId] as const,
     members: (projectId: string) => ['projects', 'members', projectId] as const,

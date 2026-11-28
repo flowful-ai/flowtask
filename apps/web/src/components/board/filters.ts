@@ -6,6 +6,7 @@
  */
 import type { TaskPriority } from '@flowtask/shared';
 import type { TaskListFilters } from '../../api/types';
+import { priorityLabel } from '../../lib/priority';
 
 export type DueFilter = 'overdue' | 'week' | 'none';
 
@@ -30,16 +31,6 @@ export const DUE_LABELS: Record<DueFilter, string> = {
   week: 'Due in 7 days',
   none: 'No due date',
 };
-
-export const PRIORITY_LABELS: Record<TaskPriority, string> = {
-  urgent: 'Urgent',
-  high: 'High',
-  medium: 'Medium',
-  low: 'Low',
-  none: 'No priority',
-};
-
-export const PRIORITY_VALUES: readonly TaskPriority[] = ['urgent', 'high', 'medium', 'low', 'none'];
 
 export function hasActiveBoardFilters(filters: BoardFilters): boolean {
   return (
@@ -134,10 +125,6 @@ export function isTopLevel(task: { parentId?: string | null }): boolean {
   return task.parentId == null;
 }
 
-export function toggleValue<T>(values: readonly T[], value: T): T[] {
-  return values.includes(value) ? values.filter((v) => v !== value) : [...values, value];
-}
-
 export function clearDimension(filters: BoardFilters, dimension: FilterDimension): BoardFilters {
   switch (dimension) {
     case 'assigneeIds':
@@ -175,7 +162,7 @@ export function describeFilters(
   if (filters.priorities.length > 0) {
     chips.push({
       dimension: 'priorities',
-      label: `Priority: ${filters.priorities.map((p) => PRIORITY_LABELS[p]).join(', ')}`,
+      label: `Priority: ${filters.priorities.map(priorityLabel).join(', ')}`,
     });
   }
   if (filters.labelIds.length > 0) {

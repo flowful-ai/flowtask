@@ -1,14 +1,12 @@
-import {
-  FilterEngine,
-  type SmartViewWithRelations,
-  type TaskListOptions,
-} from '../../domain/index.js';
-import { FilterGroupSchema, SortOrderSchema, type FilterGroup } from '@flowtask/shared';
+import type { SmartViewWithRelations } from '../../domain/index.js';
+import { canAccessSmartView } from '../../domain/smart-view/access.js';
+import { executeSmartViewTaskList } from '../../domain/smart-view/task-list.js';
+import { toStateSnapshot } from '../../domain/task/validation.js';
+import { FilterGroupSchema, type FilterGroup } from '@flowtask/shared';
 import { ToolExecutionError } from '../../lib/mcp/errors.js';
 import { formatZodIssues } from '../../lib/mcp/json-schema-zod.js';
 import {
   optionalBoolean,
-  optionalInteger,
   optionalRecord,
   optionalString,
   requiredString,
@@ -37,20 +35,13 @@ const listProjects: ToolHandler = async (_args, ctx) => {
       name: project.name,
       identifier: project.identifier,
       taskCount: project.taskCount,
-      states: project.taskStates.map((state) => ({
-        id: state.id,
-        name: state.name,
-        category: state.category,
-      })),
+      states: project.taskStates.map(toStateSnapshot),
     })),
   };
 };
 
 const listMembers: ToolHandler = async (args, ctx) => {
-  const window = resolvePageWindow({
-    limit: optionalInteger(args, 'limit'),
-    cursor: optionalString(args, 'cursor'),
-  });
+  const window = resolvePageWindow(args);
   const search = optionalString(args, 'search')?.trim().toLowerCase();
   const members = (await ctx.members())
     .filter(
@@ -62,7 +53,6 @@ const listMembers: ToolHandler = async (args, ctx) => {
     .sort((a, b) => (a.name ?? a.email).localeCompare(b.name ?? b.email));
 
   const page = members.slice(window.offset, window.offset + window.limit);
-  const nextCursor = nextCursorFor(window, members.length);
   return {
     total: members.length,
     members: page.map((member) => ({
@@ -72,7 +62,7 @@ const listMembers: ToolHandler = async (args, ctx) => {
       role: member.role,
       isYou: member.id === ctx.userId,
     })),
-    ...(nextCursor ? { nextCursor } : {}),
+    ...nextCursorFor(window, members.length),
   };
 };
 
@@ -131,11 +121,7 @@ const summarizeProject: ToolHandler = async (args, ctx, services) => {
 
   return {
     project: { id: project.id, name: project.name, identifier: project.identifier },
-    states: project.taskStates.map((state) => ({
-      id: state.id,
-      name: state.name,
-      category: state.category,
-    })),
+    states: project.taskStates.map(toStateSnapshot),
     statistics: {
       totalTasks: result.total,
       byState: Object.fromEntries(byState),
@@ -164,18 +150,14 @@ const addComment: ToolHandler = async (args, ctx, services) => {
 
 const listComments: ToolHandler = async (args, ctx, services) => {
   const task = await ctx.requireTask(requiredString(args, 'taskId'));
-  const window = resolvePageWindow({
-    limit: optionalInteger(args, 'limit'),
-    cursor: optionalString(args, 'cursor'),
-  });
+  const window = resolvePageWindow(args);
   const result = unwrap(
     await services.comments.list({ taskId: task.id, page: pageNumber(window), limit: window.limit })
   );
-  const nextCursor = nextCursorFor(window, result.total);
   return {
     total: result.total,
     comments: result.comments.map(projectComment),
-    ...(nextCursor ? { nextCursor } : {}),
+    ...nextCursorFor(window, result.total),
   };
 };
 
@@ -205,28 +187,12 @@ function parseFilterGroup(value: unknown, source: string): FilterGroup {
   return parsed.data;
 }
 
-type TaskSortBy = NonNullable<TaskListOptions['sortBy']>;
-const TASK_SORT_FIELDS: readonly TaskSortBy[] = [
-  'position',
-  'created_at',
-  'updated_at',
-  'due_date',
-  'priority',
-  'sequence_number',
-];
-
-function resolveTaskSortBy(value: string): TaskSortBy {
-  return TASK_SORT_FIELDS.find((field) => field === value) ?? 'position';
-}
+/** Read access needs no role permission, so none are passed. */
+const READ_ONLY = { update: false, delete: false, share: false };
 
 function canSeeSmartView(view: SmartViewWithRelations, ctx: ToolContext): boolean {
-  if (view.workspaceId !== ctx.workspaceId) {
-    return false;
-  }
   return (
-    !view.isPersonal ||
-    view.createdBy === ctx.userId ||
-    view.shares.some((share) => share.sharedWithUserId === ctx.userId)
+    view.workspaceId === ctx.workspaceId && canAccessSmartView(view, ctx.userId, READ_ONLY, 'read')
   );
 }
 
@@ -256,43 +222,29 @@ const listSmartViews: ToolHandler = async (_args, ctx, services) => {
 
 const runSmartView: ToolHandler = async (args, ctx, services) => {
   const projection = resolveTaskProjectionArgs(args);
-  const window = resolvePageWindow({
-    limit: optionalInteger(args, 'limit'),
-    cursor: optionalString(args, 'cursor'),
-  });
+  const window = resolvePageWindow(args);
   const viewResult = await services.smartViews.getById(requiredString(args, 'smartViewId'));
   if (!viewResult.ok || !canSeeSmartView(viewResult.value, ctx)) {
     throw new ToolExecutionError('Smart view not found', 'NOT_FOUND');
   }
   const view = viewResult.value;
-  const summary = { id: view.id, name: untrusted(view.name) };
-
   const projectIds = await ctx.accessibleProjectIds();
-  if (projectIds.length === 0) {
-    return { smartView: summary, ...projectTaskList([], 0, projection) };
-  }
-
-  const filters = parseFilterGroup(view.filters, 'The smart view filter');
-  const hasConditions = filters.conditions.length > 0;
-  const sortOrder = SortOrderSchema.safeParse(view.sortOrder);
-
   const result = unwrap(
-    await services.tasks.list({
-      filters: { projectIds },
-      filterSql: hasConditions
-        ? FilterEngine.buildWhereClause(filters, FilterEngine.createContext(ctx.userId))
-        : null,
-      requiredJoins: hasConditions ? FilterEngine.getRequiredJoins(filters) : undefined,
-      sortBy: resolveTaskSortBy(view.sortBy),
-      sortOrder: sortOrder.success ? sortOrder.data : 'asc',
+    await executeSmartViewTaskList({
+      // Unlike the REST route, which ignores a broken stored filter, tell the model.
+      view: { ...view, filters: parseFilterGroup(view.filters, 'The smart view filter') },
+      taskService: services.tasks,
+      projectIds,
+      filterContextUserId: ctx.userId,
       page: pageNumber(window),
       limit: window.limit,
     })
   );
 
   return {
-    smartView: summary,
-    ...projectTaskList(result.tasks, result.total, projection, nextCursorFor(window, result.total)),
+    smartView: { id: view.id, name: untrusted(view.name) },
+    ...projectTaskList(result.tasks, result.total, projection),
+    ...nextCursorFor(window, result.total),
   };
 };
 

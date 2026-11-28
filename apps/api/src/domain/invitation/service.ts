@@ -4,7 +4,7 @@ import type { Database } from '../../db/index.js';
 import { workspaceInvitations, workspaceMembers, workspaces, users } from '../../db/index.js';
 import type { Result } from '@flowtask/shared';
 import { ok, err } from '@flowtask/shared';
-import { DomainError, toError } from '../workspace/errors.js';
+import { DomainError, attempt } from '../workspace/errors.js';
 import { isWorkspaceRole } from '../workspace/role-policy.js';
 import type {
   InvitationWithInviter,
@@ -24,7 +24,7 @@ export class InvitationService {
    * Supports both email-specific invitations and generic links (email = null).
    */
   async create(input: CreateInvitationInput): Promise<Result<InvitationWithInviter, Error>> {
-    try {
+    return attempt(async () => {
       // Check if workspace exists
       const [workspace] = await this.db
         .select()
@@ -108,16 +108,14 @@ export class InvitationService {
         inviter: inviter || null,
         workspaceName: workspace.name,
       });
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
    * Get an invitation by token (public endpoint).
    */
   async getByToken(token: string): Promise<Result<InvitationWithInviter, Error>> {
-    try {
+    return attempt(async () => {
       const [invitation] = await this.db
         .select()
         .from(workspaceInvitations)
@@ -149,9 +147,7 @@ export class InvitationService {
         inviter,
         workspaceName: workspace.name,
       });
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -160,7 +156,7 @@ export class InvitationService {
   async listByWorkspace(
     options: ListInvitationsOptions
   ): Promise<Result<InvitationWithInviter[], Error>> {
-    try {
+    return attempt(async () => {
       const conditions = [eq(workspaceInvitations.workspaceId, options.workspaceId)];
 
       if (options.status) {
@@ -207,9 +203,7 @@ export class InvitationService {
       }));
 
       return ok(result);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -218,7 +212,7 @@ export class InvitationService {
    * For multi-use links, increments usage count instead of marking as accepted.
    */
   async accept(input: AcceptInvitationInput): Promise<Result<void, Error>> {
-    try {
+    return attempt(async () => {
       // One transaction with the invitation row locked (FOR UPDATE): concurrent
       // accepts of a multi-use link serialize here, so usesCount can never pass
       // maxUses and a single-use link admits exactly one member.
@@ -292,16 +286,14 @@ export class InvitationService {
       });
       domainEvents.emit('member.joined', { ...joined, userId: input.userId });
       return ok(undefined);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
    * Revoke an invitation.
    */
   async revoke(input: RevokeInvitationInput): Promise<Result<void, Error>> {
-    try {
+    return attempt(async () => {
       const [invitation] = await this.db
         .select()
         .from(workspaceInvitations)
@@ -321,16 +313,14 @@ export class InvitationService {
         .where(eq(workspaceInvitations.id, input.invitationId));
 
       return ok(undefined);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
    * Get an invitation by ID.
    */
   async getById(invitationId: string): Promise<Result<InvitationWithInviter, Error>> {
-    try {
+    return attempt(async () => {
       const [invitation] = await this.db
         .select()
         .from(workspaceInvitations)
@@ -362,8 +352,6 @@ export class InvitationService {
         inviter,
         workspaceName: workspace.name,
       });
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 }

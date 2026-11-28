@@ -1,5 +1,5 @@
 /** AI agents and app administration. */
-import type { AppRole } from '@flowtask/shared';
+import type { AppRole, CreateAgent, UpdateAgent } from '@flowtask/shared';
 import { http, qs } from './http';
 import type { AppContextDto, AppManagedUserDto, AppUsersListResponseDto } from './types';
 
@@ -24,25 +24,8 @@ export interface AgentDetail extends AgentSummary {
   createdAt: string;
 }
 
-export interface CreateAgentInput {
-  workspaceId: string;
-  name: string;
-  model: AIModel;
-  systemPrompt?: string;
-  tools?: string[];
-  requestsPerMinute?: number;
-  tokensPerDay?: number;
-}
-
-export interface UpdateAgentInput {
-  name?: string;
-  model?: AIModel;
-  systemPrompt?: string;
-  tools?: string[];
-  requestsPerMinute?: number;
-  tokensPerDay?: number;
-  isActive?: boolean;
-}
+export type CreateAgentInput = CreateAgent & { workspaceId: string };
+export type UpdateAgentInput = UpdateAgent;
 
 export interface AgentAvailability {
   enabled: boolean;

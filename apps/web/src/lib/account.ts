@@ -72,6 +72,12 @@ export function describeUserAgent(userAgent: string | null | undefined): string 
   return userAgent.split(/[\s/]/)[0] || 'Unknown device';
 }
 
+export const ROLE_LABELS: Record<WorkspaceRole, string> = {
+  owner: 'Owner',
+  admin: 'Admin',
+  member: 'Member',
+};
+
 /** Owners and admins may edit the workspace settings. */
 export function canEditWorkspace(role: WorkspaceRole | null | undefined): boolean {
   return role === 'owner' || role === 'admin';

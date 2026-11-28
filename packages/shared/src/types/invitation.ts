@@ -14,6 +14,8 @@ export const CreateInvitationSchema = z.object({
 });
 
 export type CreateInvitation = z.infer<typeof CreateInvitationSchema>;
+/** Request body (`role` optional, defaults to member). */
+export type CreateInvitationInput = z.input<typeof CreateInvitationSchema>;
 
 export const WorkspaceInvitationSchema = z.object({
   id: z.string().uuid(),

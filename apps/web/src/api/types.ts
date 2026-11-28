@@ -11,13 +11,16 @@ import type {
   AppManagedUser as SharedAppManagedUser,
   AppUsersListResponse as SharedAppUsersListResponse,
   BulkTaskItemResult,
-  DisplayType,
+  CreateOutgoingWebhook,
+  CreatePublicShare,
+  CreateTask,
   JsonObject,
   JsonValue,
   Label,
+  MoveTask,
   NotificationItem,
   OutgoingWebhookDeliveryStatus,
-  OutgoingWebhookEvent,
+  OutgoingWebhookEventSelector,
   Project,
   PublicInvitation as SharedPublicInvitation,
   PublicShare,
@@ -27,8 +30,10 @@ import type {
   TaskPriority,
   TaskRelationType,
   TaskState,
+  UpdateOutgoingWebhook,
+  UpdateSlackIntegration,
+  UpdateTask,
   User,
-  VisibleField,
   Workspace,
   WorkspaceActivityItem as SharedWorkspaceActivityItem,
   WorkspaceMember as SharedWorkspaceMember,
@@ -149,41 +154,13 @@ export interface TaskListFilters {
   parentId?: string;
 }
 
-/** Body of POST /api/tasks/:id/move. The server computes the key from the neighbours. */
-export interface MoveTaskInput {
-  taskId: string;
-  stateId: string;
-  /** The task that ends up directly above (omit at the top of the column). */
-  afterTaskId?: string | null;
-  /** The task that ends up directly below (omit at the bottom of the column). */
-  beforeTaskId?: string | null;
-}
+/** Body of POST /api/tasks/:id/move plus the task id. The server computes the key from the neighbours. */
+export type MoveTaskInput = Omit<MoveTask, 'position'> & { taskId: string };
 
-export interface CreateTaskInput {
-  projectId: string;
-  title: string;
-  description?: string;
-  stateId?: string;
-  priority?: TaskPriority;
-  dueDate?: string;
-  assigneeIds?: string[];
-  labelIds?: string[];
-  parentId?: string | null;
-  createOnGitHub?: boolean;
-  githubRepo?: { owner: string; repo: string };
-}
+export type CreateTaskInput = Serialized<CreateTask> & { projectId: string };
 
-export interface UpdateTaskInput {
-  title?: string;
-  description?: string;
-  stateId?: string;
-  priority?: TaskPriority | null;
-  dueDate?: string | null;
-  startDate?: string | null;
-  parentId?: string | null;
-  assigneeIds?: string[];
-  labelIds?: string[];
-}
+/** Moves go through MoveTaskInput, so `position` is left out. */
+export type UpdateTaskInput = Serialized<Omit<UpdateTask, 'position'>>;
 
 /** POST /api/tasks/bulk → { results, tasks }. */
 export interface BulkTaskResponseDto {
@@ -245,11 +222,7 @@ export interface TaskRelationDto {
   createdBy: string | null;
 }
 
-export interface AddTaskRelationInput {
-  relatedTaskId: string;
-  type: TaskRelationType;
-  direction?: 'outgoing' | 'incoming';
-}
+export type { AddTaskRelationInput } from '@flowtask/shared';
 
 export interface TrashMetaDto {
   total: number;
@@ -280,14 +253,7 @@ export type SmartViewDto = Serialized<SmartView> & {
   publicShares?: PublicShareDto[];
 };
 
-export interface CreatePublicShareInput {
-  displayTypeOverride?: DisplayType;
-  hideFields?: VisibleField[];
-  password?: string;
-  expiresAt?: string;
-  maxAccessCount?: number;
-  showExternalLinks?: boolean;
-}
+export type CreatePublicShareInput = Serialized<CreatePublicShare>;
 
 export interface SmartViewExecuteDto {
   view: SmartViewDto;
@@ -297,7 +263,9 @@ export interface SmartViewExecuteDto {
 
 // ============ Outgoing webhooks ============
 
-export type OutgoingWebhookEventSelector = OutgoingWebhookEvent | '*';
+export type { OutgoingWebhookEventSelector };
+export type CreateOutgoingWebhookInput = CreateOutgoingWebhook;
+export type UpdateOutgoingWebhookInput = UpdateOutgoingWebhook;
 
 /** domain OutgoingWebhookView */
 export interface OutgoingWebhookDto {
@@ -333,22 +301,6 @@ export interface OutgoingWebhookDeliveryDto {
   payload: JsonObject;
 }
 
-export interface CreateOutgoingWebhookInput {
-  workspaceId: string;
-  url: string;
-  description?: string;
-  events: OutgoingWebhookEventSelector[];
-  enabled?: boolean;
-}
-
-export interface UpdateOutgoingWebhookInput {
-  url?: string;
-  description?: string | null;
-  events?: OutgoingWebhookEventSelector[];
-  enabled?: boolean;
-  rotateSecret?: boolean;
-}
-
 // ============ Slack ============
 
 export interface SlackIntegrationDto {
@@ -369,8 +321,4 @@ export interface SlackChannelDto {
   isMember: boolean;
 }
 
-export interface UpdateSlackInput {
-  channelId?: string;
-  isEnabled?: boolean;
-  notifications?: Partial<SlackNotificationSettings>;
-}
+export type UpdateSlackInput = UpdateSlackIntegration;

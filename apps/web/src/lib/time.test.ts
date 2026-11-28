@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { relativeTime, shortRelativeTime, tomorrowMorning } from './time';
+import { longRelativeTime, relativeTime, shortRelativeTime, tomorrowMorning } from './time';
 import { parseRecents, pushRecent, type RecentItem } from './recent';
 
 describe('relative time', () => {
@@ -11,6 +11,15 @@ describe('relative time', () => {
     expect(shortRelativeTime('2026-11-07T12:00:00Z', now)).toBe('2d');
     expect(relativeTime('2026-11-09T10:00:00Z', now)).toBe('2h ago');
     expect(relativeTime('2026-11-09T11:59:59Z', now)).toBe('just now');
+  });
+  test('long units', () => {
+    expect(longRelativeTime('2026-11-09T11:59:30Z', now)).toBe('Just now');
+    expect(longRelativeTime('2026-11-09T11:59:00Z', now)).toBe('1 minute ago');
+    expect(longRelativeTime('2026-11-09T10:00:00Z', now)).toBe('2 hours ago');
+    expect(longRelativeTime('2026-11-08T12:00:00Z', now)).toBe('1 day ago');
+    expect(longRelativeTime('2026-09-01T12:00:00Z', now)).toBe(
+      new Date('2026-09-01T12:00:00Z').toLocaleDateString()
+    );
   });
 });
 

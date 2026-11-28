@@ -42,6 +42,8 @@ import {
   IconButton,
   toast,
 } from '../ui';
+import { ROLE_LABELS, canEditWorkspace } from '../../lib/account';
+import { useCopyToClipboard } from '../../lib/useCopyToClipboard';
 import { InviteMemberDialog } from './InviteMemberDialog';
 
 type PendingAction =
@@ -52,12 +54,6 @@ type PendingAction =
 function memberName(member: WorkspaceMember): string {
   return member.user.name || member.user.email.split('@')[0] || member.user.email;
 }
-
-const ROLE_LABELS: Record<WorkspaceRole, string> = {
-  owner: 'Owner',
-  admin: 'Admin',
-  member: 'Member',
-};
 
 function RoleIcon({ role }: { role: WorkspaceRole }) {
   if (role === 'owner') return <Crown aria-hidden className="w-4 h-4 text-amber-500" />;
@@ -83,10 +79,7 @@ function MemberRow({
   isUpdating,
 }: MemberRowProps) {
   const isCurrentUser = member.userId === currentUserId;
-  const canManage =
-    (currentUserRole === 'owner' || currentUserRole === 'admin') &&
-    member.role !== 'owner' &&
-    !isCurrentUser;
+  const canManage = canEditWorkspace(currentUserRole) && member.role !== 'owner' && !isCurrentUser;
   const canTransfer = currentUserRole === 'owner' && !isCurrentUser;
 
   return (
@@ -175,18 +168,8 @@ interface InvitationRowProps {
 }
 
 function InvitationRow({ invitation, onRevoke, isRevoking }: InvitationRowProps) {
-  const [copied, setCopied] = useState(false);
-
-  const handleCopyLink = async () => {
-    try {
-      await navigator.clipboard.writeText(invitation.inviteUrl);
-    } catch {
-      toast.error('Could not copy the link');
-      return;
-    }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
+  const { isCopied, copy } = useCopyToClipboard();
+  const copied = isCopied();
 
   const isExpired = new Date(invitation.expiresAt) < new Date();
   const isGeneric = invitation.email === null;
@@ -259,7 +242,7 @@ function InvitationRow({ invitation, onRevoke, isRevoking }: InvitationRowProps)
       <div className="flex items-center gap-2">
         <Button
           variant="secondary"
-          onClick={() => void handleCopyLink()}
+          onClick={() => void copy(invitation.inviteUrl)}
           disabled={isExpired || isExhausted}
           leadingIcon={copied ? <Check /> : <Copy />}
           className={clsx(copied && 'bg-green-100 text-green-700 border-green-200')}
@@ -388,9 +371,7 @@ export function MemberSettings() {
 
       <ConfirmDialog
         open={pending !== null}
-        onOpenChange={(open) => {
-          if (!open) setPending(null);
-        }}
+        onClose={() => setPending(null)}
         variant={pending?.type === 'remove' ? 'danger' : 'default'}
         title={
           pending?.type === 'transfer'

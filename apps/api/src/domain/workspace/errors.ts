@@ -1,3 +1,5 @@
+import { err, type Result } from '@flowtask/shared';
+
 /**
  * Errors whose message is safe to show to API clients.
  *
@@ -24,4 +26,21 @@ export function isDomainError(error: unknown): error is DomainError {
 
 export function toError(error: unknown): Error {
   return error instanceof Error ? error : new Error('Unknown error');
+}
+
+/** Run `fn`, returning anything it throws as `err(mapError(error))`. */
+export async function attemptWith<T, E>(
+  mapError: (error: Error) => E,
+  fn: () => Promise<Result<T, E>>
+): Promise<Result<T, E>> {
+  try {
+    return await fn();
+  } catch (error) {
+    return err(mapError(toError(error)));
+  }
+}
+
+/** Run `fn`, returning anything it throws as `err(toError(error))`. */
+export function attempt<T>(fn: () => Promise<Result<T, Error>>): Promise<Result<T, Error>> {
+  return attemptWith((error) => error, fn);
 }

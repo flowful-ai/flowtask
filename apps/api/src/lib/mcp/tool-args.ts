@@ -1,3 +1,4 @@
+import { TASK_VIEWS, WRITE_RETURN_MODES } from '../../domain/index.js';
 import { ToolExecutionError } from './errors.js';
 import { isJsonRecord, type JsonRecord } from './json-schema-zod.js';
 
@@ -76,15 +77,29 @@ export function optionalRecord(args: JsonRecord, key: string): JsonRecord | unde
   return value;
 }
 
-const TASK_PRIORITIES = ['urgent', 'high', 'medium', 'low', 'none'] as const;
-export type ToolTaskPriority = (typeof TASK_PRIORITIES)[number];
-
-export function optionalPriority(args: JsonRecord, key = 'priority'): ToolTaskPriority | undefined {
+/** Narrows an enum argument to one of `values` (usually a shared Zod enum's `.options`). */
+export function optionalEnum<T extends string>(
+  args: JsonRecord,
+  key: string,
+  values: readonly T[]
+): T | undefined {
   const value = optionalString(args, key);
   if (value === undefined) return undefined;
-  const match = TASK_PRIORITIES.find((priority) => priority === value);
-  if (!match) throw schemaMismatch(key, `one of ${TASK_PRIORITIES.join(', ')}`);
+  const match = values.find((candidate) => candidate === value);
+  if (!match) throw schemaMismatch(key, `one of ${values.join(', ')}`);
   return match;
+}
+
+export function requiredEnum<T extends string>(
+  args: JsonRecord,
+  key: string,
+  values: readonly T[]
+): T {
+  const value = optionalEnum(args, key, values);
+  if (value === undefined) {
+    throw new ToolExecutionError(`${key} is required`, 'VALIDATION_ERROR');
+  }
+  return value;
 }
 
 /**
@@ -104,11 +119,8 @@ export function parseDueDate(value: string, key = 'dueDate'): Date {
   return parsed;
 }
 
-export type McpTaskView = 'compact' | 'full' | 'custom';
-export type McpWriteReturnMode = 'ack' | 'compact' | 'full';
-
-const TASK_VIEW_VALUES: readonly McpTaskView[] = ['compact', 'full', 'custom'];
-const WRITE_RETURN_VALUES: readonly McpWriteReturnMode[] = ['ack', 'compact', 'full'];
+export type McpTaskView = (typeof TASK_VIEWS)[number];
+export type McpWriteReturnMode = (typeof WRITE_RETURN_MODES)[number];
 
 export interface McpTaskViewArgs {
   view: McpTaskView;
@@ -119,11 +131,7 @@ export interface McpTaskViewArgs {
 }
 
 export function resolveMcpTaskViewArgs(args: JsonRecord): McpTaskViewArgs {
-  const rawView = optionalString(args, 'view');
-  const view = TASK_VIEW_VALUES.find((candidate) => candidate === (rawView ?? 'compact'));
-  if (!view) {
-    throw new ToolExecutionError('view must be one of: compact, full, custom', 'VALIDATION_ERROR');
-  }
+  const view = optionalEnum(args, 'view', TASK_VIEWS) ?? 'compact';
 
   const rawFields = optionalStringArray(args, 'fields');
   let fields: string[] | undefined;
@@ -155,12 +163,7 @@ export function resolveMcpTaskViewArgs(args: JsonRecord): McpTaskViewArgs {
 }
 
 export function resolveMcpWriteReturnMode(args: JsonRecord): McpWriteReturnMode {
-  const rawReturn = optionalString(args, 'return') ?? 'ack';
-  const mode = WRITE_RETURN_VALUES.find((candidate) => candidate === rawReturn.trim());
-  if (!mode) {
-    throw new ToolExecutionError('return must be one of: ack, compact, full', 'VALIDATION_ERROR');
-  }
-  return mode;
+  return optionalEnum(args, 'return', WRITE_RETURN_MODES) ?? 'ack';
 }
 
 export interface UpdateTaskGitHubPrArgs {

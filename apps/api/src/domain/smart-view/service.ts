@@ -6,9 +6,10 @@ import {
   publicShares,
   publicSharePasswordAttempts,
   type NewPublicShare,
+  type SmartView,
 } from '../../db/index.js';
 import type { Result } from '@flowtask/shared';
-import { ok, err } from '@flowtask/shared';
+import { ok, err, groupBy } from '@flowtask/shared';
 import type {
   SmartViewWithRelations,
   SmartViewCreateInput,
@@ -18,7 +19,7 @@ import type {
   SmartViewListOptions,
 } from './types.js';
 import { FilterEngine } from './filter-engine.js';
-import { DomainError, toError } from '../workspace/errors.js';
+import { DomainError, attempt } from '../workspace/errors.js';
 import { isUuid } from '../workspace/authorization.js';
 
 /**
@@ -53,7 +54,7 @@ export class SmartViewService {
    * Create a new smart view.
    */
   async create(input: SmartViewCreateInput): Promise<Result<SmartViewWithRelations, Error>> {
-    try {
+    return attempt(async () => {
       // Validate filters if provided
       if (input.filters) {
         const validation = FilterEngine.validate(input.filters);
@@ -94,45 +95,44 @@ export class SmartViewService {
       }
 
       return this.getById(view.id);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
    * Get a smart view by ID with all relations.
    */
   async getById(viewId: string): Promise<Result<SmartViewWithRelations, Error>> {
-    try {
+    return attempt(async () => {
       if (!isUuid(viewId)) {
         return err(new DomainError('NOT_FOUND', 'Smart view not found'));
       }
-      const [view] = await this.db.select().from(smartViews).where(eq(smartViews.id, viewId));
+      const rows = await this.db.select().from(smartViews).where(eq(smartViews.id, viewId));
+      const [view] = await this.hydrate(rows);
 
       if (!view) {
         return err(new DomainError('NOT_FOUND', 'Smart view not found'));
       }
+      return ok(view);
+    });
+  }
 
-      // Get shares
-      const shares = await this.db
-        .select()
-        .from(smartViewShares)
-        .where(eq(smartViewShares.smartViewId, viewId));
+  /** Attach user shares and public shares to smart view rows. */
+  private async hydrate(rows: SmartView[]): Promise<SmartViewWithRelations[]> {
+    const viewIds = rows.map((v) => v.id);
+    if (viewIds.length === 0) return [];
 
-      // Get public shares
-      const publicSharesList = await this.db
-        .select()
-        .from(publicShares)
-        .where(eq(publicShares.smartViewId, viewId));
+    const [allShares, allPublicShares] = await Promise.all([
+      this.db.select().from(smartViewShares).where(inArray(smartViewShares.smartViewId, viewIds)),
+      this.db.select().from(publicShares).where(inArray(publicShares.smartViewId, viewIds)),
+    ]);
+    const sharesMap = groupBy(allShares, (share) => share.smartViewId);
+    const publicSharesMap = groupBy(allPublicShares, (share) => share.smartViewId);
 
-      return ok({
-        ...view,
-        shares,
-        publicShares: publicSharesList,
-      });
-    } catch (error) {
-      return err(toError(error));
-    }
+    return rows.map((view) => ({
+      ...view,
+      shares: sharesMap.get(view.id) ?? [],
+      publicShares: publicSharesMap.get(view.id) ?? [],
+    }));
   }
 
   /**
@@ -142,7 +142,7 @@ export class SmartViewService {
     viewId: string,
     input: SmartViewUpdateInput
   ): Promise<Result<SmartViewWithRelations, Error>> {
-    try {
+    return attempt(async () => {
       // Validate filters if provided
       if (input.filters) {
         const validation = FilterEngine.validate(input.filters);
@@ -193,28 +193,24 @@ export class SmartViewService {
       }
 
       return this.getById(viewId);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
    * Delete a smart view.
    */
   async delete(viewId: string): Promise<Result<void, Error>> {
-    try {
+    return attempt(async () => {
       await this.db.delete(smartViews).where(eq(smartViews.id, viewId));
       return ok(undefined);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
    * List smart views with filtering.
    */
   async list(options: SmartViewListOptions = {}): Promise<Result<SmartViewWithRelations[], Error>> {
-    try {
+    return attempt(async () => {
       const { filters = {}, sortBy = 'name', sortOrder = 'asc' } = options;
 
       // Build where conditions
@@ -277,45 +273,8 @@ export class SmartViewService {
         .where(whereClause)
         .orderBy(orderFn(sortColumn));
 
-      // Get all shares and public shares
-      const viewIds = viewRows.map((v) => v.id);
-
-      if (viewIds.length === 0) {
-        return ok([]);
-      }
-
-      const [allShares, allPublicShares] = await Promise.all([
-        this.db.select().from(smartViewShares).where(inArray(smartViewShares.smartViewId, viewIds)),
-        this.db.select().from(publicShares).where(inArray(publicShares.smartViewId, viewIds)),
-      ]);
-
-      // Build maps
-      const sharesMap = new Map<string, (typeof smartViewShares.$inferSelect)[]>();
-      const publicSharesMap = new Map<string, (typeof publicShares.$inferSelect)[]>();
-
-      for (const share of allShares) {
-        const existing = sharesMap.get(share.smartViewId) || [];
-        existing.push(share);
-        sharesMap.set(share.smartViewId, existing);
-      }
-
-      for (const share of allPublicShares) {
-        const existing = publicSharesMap.get(share.smartViewId) || [];
-        existing.push(share);
-        publicSharesMap.set(share.smartViewId, existing);
-      }
-
-      // Build result
-      const result: SmartViewWithRelations[] = viewRows.map((view) => ({
-        ...view,
-        shares: sharesMap.get(view.id) || [],
-        publicShares: publicSharesMap.get(view.id) || [],
-      }));
-
-      return ok(result);
-    } catch (error) {
-      return err(toError(error));
-    }
+      return ok(await this.hydrate(viewRows));
+    });
   }
 
   // === Smart View Sharing ===
@@ -326,7 +285,7 @@ export class SmartViewService {
   async share(
     input: SmartViewShareInput
   ): Promise<Result<typeof smartViewShares.$inferSelect, Error>> {
-    try {
+    return attempt(async () => {
       const [share] = await this.db
         .insert(smartViewShares)
         .values({
@@ -345,16 +304,14 @@ export class SmartViewService {
       }
 
       return ok(share);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
    * Remove a share from a smart view.
    */
   async unshare(smartViewId: string, userId: string): Promise<Result<void, Error>> {
-    try {
+    return attempt(async () => {
       await this.db
         .delete(smartViewShares)
         .where(
@@ -365,9 +322,7 @@ export class SmartViewService {
         );
 
       return ok(undefined);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   // === Public Sharing ===
@@ -378,7 +333,7 @@ export class SmartViewService {
   async createPublicShare(
     input: PublicShareCreateInput
   ): Promise<Result<typeof publicShares.$inferSelect, Error>> {
-    try {
+    return attempt(async () => {
       const values: NewPublicShare = {
         smartViewId: input.smartViewId,
         createdBy: input.createdBy,
@@ -397,9 +352,7 @@ export class SmartViewService {
       }
 
       return ok(share);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -408,7 +361,7 @@ export class SmartViewService {
   async getPublicShareByToken(
     token: string
   ): Promise<Result<typeof publicShares.$inferSelect, Error>> {
-    try {
+    return attempt(async () => {
       if (!isUuid(token)) {
         return err(new DomainError('NOT_FOUND', 'Public share not found'));
       }
@@ -437,9 +390,7 @@ export class SmartViewService {
       }
 
       return ok(share);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -449,7 +400,7 @@ export class SmartViewService {
     token: string,
     password: string
   ): Promise<Result<boolean, Error>> {
-    try {
+    return attempt(async () => {
       const shareResult = await this.getPublicShareByToken(token);
       if (!shareResult.ok) {
         return shareResult;
@@ -462,9 +413,7 @@ export class SmartViewService {
 
       const valid = await verifyPassword(password, share.passwordHash);
       return ok(valid);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -475,7 +424,7 @@ export class SmartViewService {
     token: string,
     ip: string
   ): Promise<Result<PasswordAttemptDecision, Error>> {
-    try {
+    return attempt(async () => {
       const [perToken, perIp] = await Promise.all([
         this.incrementAttempt(`token:${token}`),
         this.incrementAttempt(`ip:${ip}:${token}`),
@@ -487,9 +436,7 @@ export class SmartViewService {
       ];
       const retryAfterSeconds = Math.max(...blocked);
       return ok({ allowed: retryAfterSeconds === 0, retryAfterSeconds });
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -501,7 +448,7 @@ export class SmartViewService {
     ip: string,
     success: boolean
   ): Promise<Result<void, Error>> {
-    try {
+    return attempt(async () => {
       if (success) {
         await this.db
           .delete(publicSharePasswordAttempts)
@@ -518,9 +465,7 @@ export class SmartViewService {
           .where(lt(publicSharePasswordAttempts.windowExpiresAt, sql`now()`));
       }
       return ok(undefined);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   private async incrementAttempt(
@@ -552,7 +497,7 @@ export class SmartViewService {
    * Record an access to a public share.
    */
   async recordPublicShareAccess(token: string): Promise<Result<void, Error>> {
-    try {
+    return attempt(async () => {
       await this.db
         .update(publicShares)
         .set({
@@ -562,9 +507,7 @@ export class SmartViewService {
         .where(eq(publicShares.token, token));
 
       return ok(undefined);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -572,16 +515,14 @@ export class SmartViewService {
    * disabled through the view that owns it (prevents cross-view/tenant IDOR).
    */
   async disablePublicShare(smartViewId: string, shareId: string): Promise<Result<void, Error>> {
-    try {
+    return attempt(async () => {
       await this.db
         .update(publicShares)
         .set({ isActive: false })
         .where(and(eq(publicShares.id, shareId), eq(publicShares.smartViewId, smartViewId)));
 
       return ok(undefined);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -589,13 +530,11 @@ export class SmartViewService {
    * deleted through the view that owns it (prevents cross-view/tenant IDOR).
    */
   async deletePublicShare(smartViewId: string, shareId: string): Promise<Result<void, Error>> {
-    try {
+    return attempt(async () => {
       await this.db
         .delete(publicShares)
         .where(and(eq(publicShares.id, shareId), eq(publicShares.smartViewId, smartViewId)));
       return ok(undefined);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 }

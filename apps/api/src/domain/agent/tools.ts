@@ -1,4 +1,10 @@
-import type { AgentTool } from '@flowtask/shared';
+import {
+  FilterOperatorSchema,
+  TaskPrioritySchema,
+  TaskRelationTypeSchema,
+  type AgentTool,
+} from '@flowtask/shared';
+import { FILTER_FIELDS } from '../smart-view/filter-engine.js';
 
 /**
  * MCP / in-app agent tool registry. `parameters` and `outputSchema` are plain
@@ -64,11 +70,16 @@ export const MAX_LIST_LIMIT = 50;
 export const DEFAULT_LIST_LIMIT = 10;
 export const MAX_BULK_ITEMS = 50;
 
+/** Task projections a read tool can return (`view`). */
+export const TASK_VIEWS = ['compact', 'full', 'custom'] as const;
+/** Response sizes a write tool can return (`return`). */
+export const WRITE_RETURN_MODES = ['ack', 'compact', 'full'] as const;
+
 // ---------- Shared parameter fragments ----------
 
 const PRIORITY: ToolParameterSchema = {
   type: 'string',
-  enum: ['urgent', 'high', 'medium', 'low', 'none'],
+  enum: TaskPrioritySchema.options,
   description: 'Task priority',
 };
 
@@ -98,7 +109,7 @@ const PARENT_ID_UPDATE: ToolParameterSchema = {
 
 const RELATION_TYPE: ToolParameterSchema = {
   type: 'string',
-  enum: ['blocks', 'relates', 'duplicates'],
+  enum: TaskRelationTypeSchema.options,
   description: 'Relation type',
 };
 
@@ -154,15 +165,42 @@ const DUE_DATE_UPDATE: ToolParameterSchema = {
   description: 'Due date as YYYY-MM-DD or an ISO 8601 datetime; null clears it',
 };
 
+/** Task fields create_task and bulk_create_tasks items accept. */
+const CREATE_FIELDS: Record<string, ToolParameterSchema> = {
+  title: TITLE,
+  description: DESCRIPTION,
+  priority: PRIORITY,
+  stateId: STATE_ID,
+  parentId: PARENT_ID_CREATE,
+  dueDate: DUE_DATE_CREATE,
+  labelIds: LABEL_IDS,
+  assigneeIds: ASSIGNEE_IDS,
+};
+
+/** Task fields update_task and bulk_update_tasks items accept (besides taskId). */
+const UPDATE_FIELDS: Record<string, ToolParameterSchema> = {
+  title: TITLE,
+  description: DESCRIPTION,
+  priority: PRIORITY,
+  stateId: STATE_ID,
+  parentId: PARENT_ID_UPDATE,
+  dueDate: DUE_DATE_UPDATE,
+  labelIds: { ...LABEL_IDS, description: `${LABEL_IDS.description}; replaces existing labels` },
+  assigneeIds: {
+    ...ASSIGNEE_IDS,
+    description: `${ASSIGNEE_IDS.description}; replaces existing assignees`,
+  },
+};
+
 const VIEW: ToolParameterSchema = {
   type: 'string',
-  enum: ['compact', 'full', 'custom'],
+  enum: [...TASK_VIEWS],
   description: 'Projection: compact (default), full, or custom (with fields)',
 };
 
 const RETURN_MODE: ToolParameterSchema = {
   type: 'string',
-  enum: ['ack', 'compact', 'full'],
+  enum: [...WRITE_RETURN_MODES],
   description: 'Response size: ack (default, id only), compact or full task',
 };
 
@@ -207,25 +245,6 @@ const PROJECTION_PARAMS: Record<string, ToolParameterSchema> = {
   includeExternalLinks: INCLUDE_EXTERNAL_LINKS,
 };
 
-const FILTER_FIELDS = [
-  'id',
-  'project_id',
-  'state_id',
-  'title',
-  'description',
-  'priority',
-  'due_date',
-  'start_date',
-  'created_at',
-  'updated_at',
-  'created_by',
-  'sequence_number',
-  'state.category',
-  'state.name',
-  'assignee_id',
-  'label_id',
-];
-
 const FILTER_GROUP: ToolParameterSchema = {
   type: 'object',
   description:
@@ -240,25 +259,14 @@ const FILTER_GROUP: ToolParameterSchema = {
         type: 'object',
         description: 'One condition: {field, op, value}',
         properties: {
-          field: { type: 'string', enum: FILTER_FIELDS, description: 'Task field to filter on' },
+          field: {
+            type: 'string',
+            enum: [...FILTER_FIELDS],
+            description: 'Task field to filter on',
+          },
           op: {
             type: 'string',
-            enum: [
-              'eq',
-              'neq',
-              'gt',
-              'gte',
-              'lt',
-              'lte',
-              'in',
-              'nin',
-              'contains',
-              'not_contains',
-              'starts_with',
-              'ends_with',
-              'is_null',
-              'is_not_null',
-            ],
+            enum: FilterOperatorSchema.options,
             description: 'Comparison operator',
           },
           value: {
@@ -293,25 +301,9 @@ const TASK_OUTPUT: ToolParameterSchema = {
   description: `Projected task; ${UNTRUSTED_TEXT_NOTE}`,
 };
 
-const TASK_LIST_OUTPUT: ToolObjectSchema = {
-  type: 'object',
-  properties: {
-    total: { type: 'integer', description: 'Total matching tasks' },
-    tasks: { type: 'array', items: TASK_OUTPUT, description: 'This page of tasks' },
-    nextCursor: { type: 'string', description: 'Pass as cursor to fetch the next page' },
-  },
-  required: ['total', 'tasks'],
-};
-
-const WRITE_TASK_OUTPUT: ToolObjectSchema = {
-  type: 'object',
-  properties: {
-    ok: { type: 'boolean', description: 'Always true on success' },
-    tool: { type: 'string', description: 'Tool that produced the result' },
-    id: { type: 'string', description: 'Task id (ack mode)' },
-    task: TASK_OUTPUT,
-  },
-  required: ['ok', 'tool'],
+const NEXT_CURSOR: ToolParameterSchema = {
+  type: 'string',
+  description: 'Pass as cursor to fetch the next page',
 };
 
 const OBJECT_ARRAY = (description: string): ToolParameterSchema => ({
@@ -327,6 +319,50 @@ function output(
   return { type: 'object', properties, required };
 }
 
+/** Output of a write tool: `ok` and `tool`, then the tool's own properties. */
+function writeOutput(
+  properties: Record<string, ToolParameterSchema>,
+  required: string[],
+  okDescription = 'Always true on success'
+): ToolObjectSchema {
+  return output(
+    {
+      ok: { type: 'boolean', description: okDescription },
+      tool: { type: 'string', description: 'Tool name' },
+      ...properties,
+    },
+    ['ok', 'tool', ...required]
+  );
+}
+
+const TASK_LIST_OUTPUT = output(
+  {
+    total: { type: 'integer', description: 'Total matching tasks' },
+    tasks: { type: 'array', items: TASK_OUTPUT, description: 'This page of tasks' },
+    nextCursor: NEXT_CURSOR,
+  },
+  ['total', 'tasks']
+);
+
+const WRITE_TASK_OUTPUT = writeOutput(
+  { id: { type: 'string', description: 'Task id (ack mode)' }, task: TASK_OUTPUT },
+  []
+);
+
+/** Annotations of a tool that changes data; every hint defaults to false. */
+function writeAnnotations(
+  title: string,
+  hints: { destructive?: boolean; idempotent?: boolean; openWorld?: boolean } = {}
+): ToolAnnotations {
+  return {
+    title,
+    readOnlyHint: false,
+    destructiveHint: hints.destructive ?? false,
+    idempotentHint: hints.idempotent ?? false,
+    openWorldHint: hints.openWorld ?? false,
+  };
+}
+
 // ---------- Tools ----------
 
 export const AGENT_TOOLS: ToolDefinition[] = [
@@ -337,17 +373,11 @@ export const AGENT_TOOLS: ToolDefinition[] = [
     parameters: params(
       {
         projectId: PROJECT_ID,
-        title: TITLE,
-        description: DESCRIPTION,
-        priority: PRIORITY,
+        ...CREATE_FIELDS,
         stateId: {
           ...STATE_ID,
           description: `${STATE_ID.description}; defaults to the first backlog state`,
         },
-        parentId: PARENT_ID_CREATE,
-        dueDate: DUE_DATE_CREATE,
-        labelIds: LABEL_IDS,
-        assigneeIds: ASSIGNEE_IDS,
         autoAssign: {
           type: 'boolean',
           description: 'Also assign the task to the authenticated user',
@@ -357,13 +387,7 @@ export const AGENT_TOOLS: ToolDefinition[] = [
       ['projectId', 'title']
     ),
     outputSchema: WRITE_TASK_OUTPUT,
-    annotations: {
-      title: 'Create task',
-      readOnlyHint: false,
-      destructiveHint: false,
-      idempotentHint: false,
-      openWorldHint: false,
-    },
+    annotations: writeAnnotations('Create task'),
   },
   {
     name: 'bulk_create_tasks',
@@ -379,16 +403,7 @@ export const AGENT_TOOLS: ToolDefinition[] = [
           items: {
             type: 'object',
             description: 'One task to create',
-            properties: {
-              title: TITLE,
-              description: DESCRIPTION,
-              priority: PRIORITY,
-              stateId: STATE_ID,
-              parentId: PARENT_ID_CREATE,
-              dueDate: DUE_DATE_CREATE,
-              labelIds: LABEL_IDS,
-              assigneeIds: ASSIGNEE_IDS,
-            },
+            properties: CREATE_FIELDS,
             required: ['title'],
             additionalProperties: false,
           },
@@ -397,10 +412,8 @@ export const AGENT_TOOLS: ToolDefinition[] = [
       },
       ['projectId', 'tasks']
     ),
-    outputSchema: output(
+    outputSchema: writeOutput(
       {
-        ok: { type: 'boolean', description: 'True when the call ran (check failed[])' },
-        tool: { type: 'string', description: 'Tool name' },
         createdIds: {
           type: 'array',
           items: { type: 'string', description: 'Created task id' },
@@ -413,15 +426,10 @@ export const AGENT_TOOLS: ToolDefinition[] = [
         },
         failed: OBJECT_ARRAY('Items that failed: {index, error}'),
       },
-      ['ok', 'tool', 'failed']
+      ['failed'],
+      'True when the call ran (check failed[])'
     ),
-    annotations: {
-      title: 'Bulk create tasks',
-      readOnlyHint: false,
-      destructiveHint: false,
-      idempotentHint: false,
-      openWorldHint: false,
-    },
+    annotations: writeAnnotations('Bulk create tasks'),
   },
   {
     name: 'update_task',
@@ -430,20 +438,7 @@ export const AGENT_TOOLS: ToolDefinition[] = [
     parameters: params(
       {
         taskId: TASK_REF,
-        title: TITLE,
-        description: DESCRIPTION,
-        priority: PRIORITY,
-        stateId: STATE_ID,
-        parentId: PARENT_ID_UPDATE,
-        dueDate: DUE_DATE_UPDATE,
-        labelIds: {
-          ...LABEL_IDS,
-          description: `${LABEL_IDS.description}; replaces existing labels`,
-        },
-        assigneeIds: {
-          ...ASSIGNEE_IDS,
-          description: `${ASSIGNEE_IDS.description}; replaces existing assignees`,
-        },
+        ...UPDATE_FIELDS,
         githubPrOwner: {
           type: 'string',
           description:
@@ -459,13 +454,7 @@ export const AGENT_TOOLS: ToolDefinition[] = [
       ['taskId']
     ),
     outputSchema: WRITE_TASK_OUTPUT,
-    annotations: {
-      title: 'Update task',
-      readOnlyHint: false,
-      destructiveHint: false,
-      idempotentHint: true,
-      openWorldHint: true,
-    },
+    annotations: writeAnnotations('Update task', { idempotent: true, openWorld: true }),
   },
   {
     name: 'bulk_update_tasks',
@@ -480,23 +469,7 @@ export const AGENT_TOOLS: ToolDefinition[] = [
           items: {
             type: 'object',
             description: 'Changes for one task; omitted fields are left unchanged',
-            properties: {
-              taskId: TASK_REF,
-              title: TITLE,
-              description: DESCRIPTION,
-              priority: PRIORITY,
-              stateId: STATE_ID,
-              parentId: PARENT_ID_UPDATE,
-              dueDate: DUE_DATE_UPDATE,
-              labelIds: {
-                ...LABEL_IDS,
-                description: `${LABEL_IDS.description}; replaces existing labels`,
-              },
-              assigneeIds: {
-                ...ASSIGNEE_IDS,
-                description: `${ASSIGNEE_IDS.description}; replaces existing assignees`,
-              },
-            },
+            properties: { taskId: TASK_REF, ...UPDATE_FIELDS },
             required: ['taskId'],
             additionalProperties: false,
           },
@@ -504,23 +477,16 @@ export const AGENT_TOOLS: ToolDefinition[] = [
       },
       ['updates']
     ),
-    outputSchema: output(
+    outputSchema: writeOutput(
       {
-        ok: { type: 'boolean', description: 'True when every update succeeded' },
-        tool: { type: 'string', description: 'Tool name' },
         updated: { type: 'integer', description: 'Number of tasks updated' },
         failed: { type: 'integer', description: 'Number of updates that failed' },
         results: OBJECT_ARRAY('Per-task result: {taskId, ok, id?, error?}'),
       },
-      ['ok', 'tool', 'updated', 'failed', 'results']
+      ['updated', 'failed', 'results'],
+      'True when every update succeeded'
     ),
-    annotations: {
-      title: 'Bulk update tasks',
-      readOnlyHint: false,
-      destructiveHint: false,
-      idempotentHint: true,
-      openWorldHint: false,
-    },
+    annotations: writeAnnotations('Bulk update tasks', { idempotent: true }),
   },
   {
     name: 'delete_task',
@@ -533,13 +499,7 @@ export const AGENT_TOOLS: ToolDefinition[] = [
       },
       ['deleted', 'taskId']
     ),
-    annotations: {
-      title: 'Delete task',
-      readOnlyHint: false,
-      destructiveHint: true,
-      idempotentHint: true,
-      openWorldHint: false,
-    },
+    annotations: writeAnnotations('Delete task', { destructive: true, idempotent: true }),
   },
   {
     name: 'query_tasks',
@@ -596,13 +556,7 @@ export const AGENT_TOOLS: ToolDefinition[] = [
       ['taskId']
     ),
     outputSchema: WRITE_TASK_OUTPUT,
-    annotations: {
-      title: 'Move task',
-      readOnlyHint: false,
-      destructiveHint: false,
-      idempotentHint: true,
-      openWorldHint: false,
-    },
+    annotations: writeAnnotations('Move task', { idempotent: true }),
   },
   {
     name: 'assign_task',
@@ -617,13 +571,7 @@ export const AGENT_TOOLS: ToolDefinition[] = [
       ['taskId', 'userId', 'action']
     ),
     outputSchema: WRITE_TASK_OUTPUT,
-    annotations: {
-      title: 'Assign task',
-      readOnlyHint: false,
-      destructiveHint: false,
-      idempotentHint: true,
-      openWorldHint: false,
-    },
+    annotations: writeAnnotations('Assign task', { idempotent: true }),
   },
   {
     name: 'add_comment',
@@ -641,22 +589,14 @@ export const AGENT_TOOLS: ToolDefinition[] = [
       },
       ['taskId', 'content']
     ),
-    outputSchema: output(
+    outputSchema: writeOutput(
       {
-        ok: { type: 'boolean', description: 'Always true on success' },
-        tool: { type: 'string', description: 'Tool name' },
         id: { type: 'string', description: 'Comment id' },
         comment: { type: 'object', description: `Comment; ${UNTRUSTED_TEXT_NOTE}` },
       },
-      ['ok', 'tool']
+      []
     ),
-    annotations: {
-      title: 'Add comment',
-      readOnlyHint: false,
-      destructiveHint: false,
-      idempotentHint: false,
-      openWorldHint: false,
-    },
+    annotations: writeAnnotations('Add comment'),
   },
   {
     name: 'list_comments',
@@ -666,7 +606,7 @@ export const AGENT_TOOLS: ToolDefinition[] = [
       {
         total: { type: 'integer', description: 'Total comments on the task' },
         comments: OBJECT_ARRAY(`Comments; ${UNTRUSTED_TEXT_NOTE}`),
-        nextCursor: { type: 'string', description: 'Pass as cursor to fetch the next page' },
+        nextCursor: NEXT_CURSOR,
       },
       ['total', 'comments']
     ),
@@ -701,21 +641,11 @@ export const AGENT_TOOLS: ToolDefinition[] = [
       },
       ['name']
     ),
-    outputSchema: output(
-      {
-        ok: { type: 'boolean', description: 'Always true on success' },
-        tool: { type: 'string', description: 'Tool name' },
-        smartView: { type: 'object', description: `Created view; ${UNTRUSTED_TEXT_NOTE}` },
-      },
-      ['ok', 'tool', 'smartView']
+    outputSchema: writeOutput(
+      { smartView: { type: 'object', description: `Created view; ${UNTRUSTED_TEXT_NOTE}` } },
+      ['smartView']
     ),
-    annotations: {
-      title: 'Create smart view',
-      readOnlyHint: false,
-      destructiveHint: false,
-      idempotentHint: false,
-      openWorldHint: false,
-    },
+    annotations: writeAnnotations('Create smart view'),
   },
   {
     name: 'list_smart_views',
@@ -747,7 +677,7 @@ export const AGENT_TOOLS: ToolDefinition[] = [
         smartView: { type: 'object', description: 'The view that ran (id and name)' },
         total: { type: 'integer', description: 'Total matching tasks' },
         tasks: { type: 'array', items: TASK_OUTPUT, description: 'This page of tasks' },
-        nextCursor: { type: 'string', description: 'Pass as cursor to fetch the next page' },
+        nextCursor: NEXT_CURSOR,
       },
       ['smartView', 'total', 'tasks']
     ),
@@ -799,7 +729,7 @@ export const AGENT_TOOLS: ToolDefinition[] = [
       {
         total: { type: 'integer', description: 'Total matching members' },
         members: OBJECT_ARRAY('Members: {id, name, email, role}'),
-        nextCursor: { type: 'string', description: 'Pass as cursor to fetch the next page' },
+        nextCursor: NEXT_CURSOR,
       },
       ['total', 'members']
     ),
@@ -833,24 +763,16 @@ export const AGENT_TOOLS: ToolDefinition[] = [
       },
       ['taskId', 'relatedTaskId', 'type']
     ),
-    outputSchema: output(
+    outputSchema: writeOutput(
       {
-        ok: { type: 'boolean', description: 'Always true on success' },
-        tool: { type: 'string', description: 'Tool name' },
         relation: {
           type: 'object',
           description: `Relation seen from taskId: {id, type, direction, task}; ${UNTRUSTED_TEXT_NOTE}`,
         },
       },
-      ['ok', 'tool', 'relation']
+      ['relation']
     ),
-    annotations: {
-      title: 'Link tasks',
-      readOnlyHint: false,
-      destructiveHint: false,
-      idempotentHint: true,
-      openWorldHint: false,
-    },
+    annotations: writeAnnotations('Link tasks', { idempotent: true }),
   },
   {
     name: 'unlink_tasks',
@@ -873,21 +795,11 @@ export const AGENT_TOOLS: ToolDefinition[] = [
       },
       ['taskId']
     ),
-    outputSchema: output(
-      {
-        ok: { type: 'boolean', description: 'Always true on success' },
-        tool: { type: 'string', description: 'Tool name' },
-        relationId: { type: 'string', description: 'Removed relation id' },
-      },
-      ['ok', 'tool', 'relationId']
+    outputSchema: writeOutput(
+      { relationId: { type: 'string', description: 'Removed relation id' } },
+      ['relationId']
     ),
-    annotations: {
-      title: 'Unlink tasks',
-      readOnlyHint: false,
-      destructiveHint: true,
-      idempotentHint: true,
-      openWorldHint: false,
-    },
+    annotations: writeAnnotations('Unlink tasks', { destructive: true, idempotent: true }),
   },
   {
     name: 'create_label',
@@ -900,21 +812,11 @@ export const AGENT_TOOLS: ToolDefinition[] = [
       },
       ['projectId', 'name']
     ),
-    outputSchema: output(
-      {
-        ok: { type: 'boolean', description: 'Always true on success' },
-        tool: { type: 'string', description: 'Tool name' },
-        label: { type: 'object', description: 'Created label: {id, name, color, projectId}' },
-      },
-      ['ok', 'tool', 'label']
+    outputSchema: writeOutput(
+      { label: { type: 'object', description: 'Created label: {id, name, color, projectId}' } },
+      ['label']
     ),
-    annotations: {
-      title: 'Create label',
-      readOnlyHint: false,
-      destructiveHint: false,
-      idempotentHint: false,
-      openWorldHint: false,
-    },
+    annotations: writeAnnotations('Create label'),
   },
 ];
 

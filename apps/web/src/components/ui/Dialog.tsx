@@ -8,8 +8,9 @@
  *     …form…
  *   </Dialog>
  *
- * Mounting it conditionally (`{open && <Dialog open onOpenChange={…} />}`) also
+ * Mounting it conditionally (`{open && <Dialog open onClose={…} />}`) also
  * works: focus returns to the previously focused element on unmount.
+ * `onClose` is shorthand for `onOpenChange={(open) => { if (!open) … }}`.
  *
  * `variant="sheet"` docks it on the right (task detail). `bare` drops the
  * header/padding for custom layouts such as the ⌘K palette (the title stays
@@ -43,7 +44,9 @@ export type DialogSize = 'sm' | 'md' | 'lg' | 'xl' | 'full';
 
 export interface DialogProps {
   open: boolean;
-  onOpenChange: (open: boolean) => void;
+  onOpenChange?: (open: boolean) => void;
+  /** Called when the dialog asks to close (Escape, outside click, close button). */
+  onClose?: () => void;
   /** Required for accessibility; hide it visually with `hideTitle`. */
   title: ReactNode;
   description?: ReactNode;
@@ -85,6 +88,7 @@ const SHEET_SIZE_CLASSES: Record<DialogSize, string> = {
 export function Dialog({
   open,
   onOpenChange,
+  onClose,
   title,
   description,
   children,
@@ -103,9 +107,13 @@ export function Dialog({
     if (!dismissible) event.preventDefault();
   };
   useReturnFocus(open);
+  const handleOpenChange = (next: boolean) => {
+    onOpenChange?.(next);
+    if (!next) onClose?.();
+  };
 
   return (
-    <RadixDialog.Root open={open} onOpenChange={onOpenChange}>
+    <RadixDialog.Root open={open} onOpenChange={handleOpenChange}>
       <RadixDialog.Portal>
         <RadixDialog.Overlay className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] animate-fade-in [animation-duration:150ms]" />
         <RadixDialog.Content

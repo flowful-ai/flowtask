@@ -65,3 +65,4 @@ export {
 } from './SegmentedControl';
 export { NavItem, type NavItemProps } from './NavItem';
 export { BrandMark } from './BrandMark';
+export { GitHubIcon } from './GitHubIcon';

@@ -3,7 +3,8 @@ import { Mail, Shield, User, Copy, Check, Link as LinkIcon, Users } from 'lucide
 import clsx from 'clsx';
 import type { WorkspaceInvitation } from '../../api/workspaces';
 import { useInvitationMutations } from '../../hooks/queries';
-import { Button, Dialog, Field, Input, Select, SegmentedControl, toast } from '../ui';
+import { Button, Dialog, Field, Input, Select, SegmentedControl } from '../ui';
+import { useCopyToClipboard } from '../../lib/useCopyToClipboard';
 
 interface InviteMemberDialogProps {
   workspaceId: string;
@@ -37,7 +38,8 @@ export function InviteMemberDialog({
   const isSubmitting = create.isPending;
   const [error, setError] = useState<string | null>(null);
   const [createdInvitation, setCreatedInvitation] = useState<WorkspaceInvitation | null>(null);
-  const [copied, setCopied] = useState(false);
+  const { isCopied, copy, reset: resetCopied } = useCopyToClipboard();
+  const copied = isCopied();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -61,18 +63,6 @@ export function InviteMemberDialog({
     }
   };
 
-  const handleCopyLink = async () => {
-    if (!createdInvitation) return;
-    try {
-      await navigator.clipboard.writeText(createdInvitation.inviteUrl);
-    } catch {
-      toast.error('Could not copy the link');
-      return;
-    }
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
-  };
-
   const handleInviteAnother = () => {
     setStep('form');
     setInviteType('email');
@@ -80,15 +70,13 @@ export function InviteMemberDialog({
     setRole('member');
     setMaxUses(5);
     setCreatedInvitation(null);
-    setCopied(false);
+    resetCopied();
   };
 
   return (
     <Dialog
       open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
+      onClose={onClose}
       title={
         <span className="flex items-center gap-2">
           <Mail aria-hidden className="w-5 h-5 text-neutral-600" />
@@ -295,7 +283,9 @@ export function InviteMemberDialog({
                 </div>
                 <Button
                   variant="secondary"
-                  onClick={() => void handleCopyLink()}
+                  onClick={() => {
+                    if (createdInvitation) void copy(createdInvitation.inviteUrl);
+                  }}
                   leadingIcon={copied ? <Check /> : <Copy />}
                   className={clsx(copied && 'bg-green-100 text-green-700 border-green-200')}
                 >

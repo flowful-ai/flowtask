@@ -1,5 +1,8 @@
+import { TASK_PRIORITIES } from '@flowtask/shared/constants';
 import type { TaskCardTask } from './TaskCard';
 import { sortColumnTasks } from '../board/ordering';
+import { isTaskPriority } from '../../lib/priority';
+import { stateCategoryLabel } from '../../lib/state-category';
 
 export type GroupBy = 'state' | 'assignee' | 'project' | 'priority' | 'label' | 'none';
 
@@ -19,14 +22,6 @@ export interface AvailableState {
   category?: string;
   projectId?: string;
 }
-
-export const priorityOrder: Record<string, number> = {
-  urgent: 0,
-  high: 1,
-  medium: 2,
-  low: 3,
-  none: 4,
-};
 
 /**
  * Column order: by position (code-unit order, id tiebreak, as the server);
@@ -53,32 +48,10 @@ const stateCategoryOrder: Record<string, number> = {
   done: 2,
 };
 
-const categoryLabels: Record<string, string> = {
-  backlog: 'Backlog',
-  in_progress: 'In Progress',
-  done: 'Done',
-};
-
 const categoryColors: Record<string, string> = {
   backlog: '#6b7280',
   in_progress: '#3b82f6',
   done: '#22c55e',
-};
-
-const priorityLabels: Record<string, string> = {
-  urgent: 'Urgent',
-  high: 'High',
-  medium: 'Medium',
-  low: 'Low',
-  none: 'No Priority',
-};
-
-const priorityColors: Record<string, string> = {
-  urgent: '#ef4444',
-  high: '#f97316',
-  medium: '#eab308',
-  low: '#22c55e',
-  none: '#6b7280',
 };
 
 /**
@@ -113,7 +86,7 @@ export function groupTasks(
       for (const category of categories) {
         groupMap.set(category, {
           id: category,
-          name: categoryLabels[category] || category,
+          name: stateCategoryLabel(category),
           color: categoryColors[category] || '#6b7280',
           category,
           tasks: [],
@@ -169,7 +142,7 @@ function getGroupInfo(
         return [
           {
             id: category,
-            name: categoryLabels[category] || category,
+            name: stateCategoryLabel(category),
             color: categoryColors[category] || '#6b7280',
             category,
           },
@@ -198,14 +171,9 @@ function getGroupInfo(
       return [{ id: task.project.id, name: task.project.name, color: null }];
 
     case 'priority': {
-      const priority = task.priority || 'none';
-      return [
-        {
-          id: priority,
-          name: priorityLabels[priority] || priority,
-          color: priorityColors[priority] || '#6b7280',
-        },
-      ];
+      const priority = task.priority && isTaskPriority(task.priority) ? task.priority : 'none';
+      const { label, color } = TASK_PRIORITIES[priority];
+      return [{ id: priority, name: label, color }];
     }
 
     case 'label':
@@ -244,9 +212,8 @@ function sortGroups(
   switch (groupBy) {
     case 'priority':
       return groups.sort((a, b) => {
-        const aOrder = priorityOrder[a.id] ?? 999;
-        const bOrder = priorityOrder[b.id] ?? 999;
-        return aOrder - bOrder;
+        const order = (id: string) => (isTaskPriority(id) ? TASK_PRIORITIES[id].order : 999);
+        return order(a.id) - order(b.id);
       });
 
     case 'state':

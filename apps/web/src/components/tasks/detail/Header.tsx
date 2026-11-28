@@ -7,9 +7,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   IconButton,
-  toast,
 } from '../../ui';
-import { taskKeyOf, type TaskDetail } from './types';
+import { copyTaskLink } from '../../../lib/task-link';
+import { taskKeyOf } from '../../task-display/TaskCard';
+import type { TaskDetail } from './types';
 
 export interface HeaderProps {
   task: TaskDetail;
@@ -18,17 +19,6 @@ export interface HeaderProps {
   onClose?: () => void;
   onDelete?: () => void;
   readOnly?: boolean;
-}
-
-export function taskUrl(taskId: string): string {
-  return `${window.location.origin}/task/${taskId}`;
-}
-
-export function copyTaskLink(taskId: string): void {
-  navigator.clipboard.writeText(taskUrl(taskId)).then(
-    () => toast.success('Link copied'),
-    () => toast.error('Could not copy the link')
-  );
 }
 
 /** Breadcrumb (project › key), copy link, open full page, ⋯ menu and close. */

@@ -1,9 +1,15 @@
 import { eq } from 'drizzle-orm';
 import { projects, type Database } from '../../db/index.js';
-import type { JsonObject, JsonValue, OutgoingWebhookEvent } from '@flowtask/shared';
+import {
+  formatTaskKey,
+  type JsonObject,
+  type JsonValue,
+  type OutgoingWebhookEvent,
+} from '@flowtask/shared';
 import { domainEvents, type DomainEventBus } from '../events/bus.js';
 import type { TaskFieldChange } from '../events/types.js';
 import type { TaskWithRelations } from '../task/types.js';
+import { toStateSnapshot } from '../task/validation.js';
 import { OutgoingWebhookService } from './service.js';
 
 /**
@@ -13,14 +19,12 @@ export function toWebhookTask(task: TaskWithRelations): JsonObject {
   const parentId: string | null | undefined = task.parentId;
   return {
     id: task.id,
-    key: `${task.project.identifier}-${task.sequenceNumber}`,
+    key: formatTaskKey(task.project.identifier, task.sequenceNumber),
     projectId: task.projectId,
     title: task.title,
     description: task.description,
     priority: task.priority,
-    state: task.state
-      ? { id: task.state.id, name: task.state.name, category: task.state.category }
-      : null,
+    state: task.state ? toStateSnapshot(task.state) : null,
     assignees: task.assignees.map((user) => ({ id: user.id, name: user.name })),
     labels: task.labels.map((label) => ({ id: label.id, name: label.name, color: label.color })),
     dueDate: task.dueDate ? task.dueDate.toISOString() : null,
@@ -89,7 +93,7 @@ export function registerOutgoingWebhookSubscribers(
         return {
           task: {
             id: e.taskId,
-            key: project ? `${project.identifier}-${e.sequenceNumber}` : null,
+            key: project ? formatTaskKey(project.identifier, e.sequenceNumber) : null,
             projectId: e.projectId,
             title: e.title,
           },

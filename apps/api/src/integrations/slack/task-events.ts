@@ -7,7 +7,7 @@ import {
   tasks,
   users,
 } from '../../db/index.js';
-import { isJsonValue, parseSlackConfig, type SlackConfig } from '@flowtask/shared';
+import { formatTaskKey, isJsonValue, parseSlackConfig, type SlackConfig } from '@flowtask/shared';
 import { and, eq } from 'drizzle-orm';
 import {
   NonRetryableError,
@@ -143,7 +143,7 @@ export async function deliverSlackTaskEvent(
     taskTitle: row.title,
     taskUrl: `${getWebUrl()}/task/${event.taskId}`,
     projectName: row.projectName,
-    taskKey: `${row.identifier}-${row.sequenceNumber}`,
+    taskKey: formatTaskKey(row.identifier, row.sequenceNumber),
     action: detail.action,
     actorName,
     details: detail.details,

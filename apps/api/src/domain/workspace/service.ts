@@ -1,7 +1,7 @@
 import { domainEvents } from '../events/bus.js';
 import { escapeLike } from '@flowtask/shared';
 import { eq, and, or, sql, desc, asc, like, inArray, lt, SQL } from 'drizzle-orm';
-import type { Database } from '../../db/index.js';
+import type { Database, Workspace } from '../../db/index.js';
 import {
   workspaces,
   workspaceMembers,
@@ -18,7 +18,7 @@ import type {
   WorkspaceAiSettings,
   UpdateWorkspaceAiSettings,
 } from '@flowtask/shared';
-import { AIModelSchema } from '@flowtask/shared';
+import { AIModelSchema, groupBy } from '@flowtask/shared';
 import { ok, err } from '@flowtask/shared';
 import type {
   WorkspaceWithRelations,
@@ -34,7 +34,7 @@ import type {
   WorkspaceActivityCursorInput,
   WorkspaceActivityItem,
 } from './types.js';
-import { DomainError, toError } from './errors.js';
+import { DomainError, attempt } from './errors.js';
 import { canChangeRole, canGrantRole, canRemoveMember, isWorkspaceRole } from './role-policy.js';
 import { isUuid } from './authorization.js';
 
@@ -75,7 +75,7 @@ export class WorkspaceService {
    * Create a new workspace with the creator as owner.
    */
   async create(input: WorkspaceCreateInput): Promise<Result<WorkspaceWithRelations, Error>> {
-    try {
+    return attempt(async () => {
       // Check for duplicate slug
       const [existing] = await this.db
         .select({ id: workspaces.id })
@@ -109,71 +109,67 @@ export class WorkspaceService {
       });
 
       return this.getById(workspace.id);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
    * Get a workspace by ID with all relations.
    */
   async getById(workspaceId: string): Promise<Result<WorkspaceWithRelations, Error>> {
-    try {
-      const [workspace] = await this.db
-        .select()
-        .from(workspaces)
-        .where(eq(workspaces.id, workspaceId));
-
-      if (!workspace) {
-        return err(new DomainError('NOT_FOUND', 'Workspace not found'));
-      }
-
-      // Get members with user info
-      const memberRows = await this.db
-        .select({
-          member: workspaceMembers,
-          user: users,
-        })
-        .from(workspaceMembers)
-        .innerJoin(users, eq(workspaceMembers.userId, users.id))
-        .where(eq(workspaceMembers.workspaceId, workspaceId));
-
-      // Get project count
-      const [countResult] = await this.db
-        .select({ count: sql<number>`COUNT(*)::int` })
-        .from(projects)
-        .where(eq(projects.workspaceId, workspaceId));
-
-      const members: WorkspaceMemberWithUser[] = memberRows.map((row) => ({
-        ...row.member,
-        user: row.user,
-      }));
-
-      return ok({
-        ...workspace,
-        members,
-        projectCount: countResult?.count ?? 0,
-      });
-    } catch (error) {
-      return err(toError(error));
-    }
+    return this.findOne(eq(workspaces.id, workspaceId));
   }
 
   /**
    * Get a workspace by slug.
    */
   async getBySlug(slug: string): Promise<Result<WorkspaceWithRelations, Error>> {
-    try {
-      const [workspace] = await this.db.select().from(workspaces).where(eq(workspaces.slug, slug));
+    return this.findOne(eq(workspaces.slug, slug));
+  }
+
+  private async findOne(where: SQL): Promise<Result<WorkspaceWithRelations, Error>> {
+    return attempt(async () => {
+      const rows = await this.db.select().from(workspaces).where(where);
+      const [workspace] = await this.hydrate(rows);
 
       if (!workspace) {
         return err(new DomainError('NOT_FOUND', 'Workspace not found'));
       }
+      return ok(workspace);
+    });
+  }
 
-      return this.getById(workspace.id);
-    } catch (error) {
-      return err(toError(error));
-    }
+  /** Attach members (with their user) and project counts to workspace rows. */
+  private async hydrate(rows: Workspace[]): Promise<WorkspaceWithRelations[]> {
+    const wsIds = rows.map((w) => w.id);
+    if (wsIds.length === 0) return [];
+
+    const [allMembers, projectCounts] = await Promise.all([
+      this.db
+        .select({
+          member: workspaceMembers,
+          user: users,
+        })
+        .from(workspaceMembers)
+        .innerJoin(users, eq(workspaceMembers.userId, users.id))
+        .where(inArray(workspaceMembers.workspaceId, wsIds)),
+      this.db
+        .select({ workspaceId: projects.workspaceId, count: sql<number>`COUNT(*)::int` })
+        .from(projects)
+        .where(inArray(projects.workspaceId, wsIds))
+        .groupBy(projects.workspaceId),
+    ]);
+
+    const membersMap = groupBy(
+      allMembers.map((row): WorkspaceMemberWithUser => ({ ...row.member, user: row.user })),
+      (member) => member.workspaceId
+    );
+    const projectCountMap = new Map(projectCounts.map((pc) => [pc.workspaceId, pc.count]));
+
+    return rows.map((workspace) => ({
+      ...workspace,
+      members: membersMap.get(workspace.id) ?? [],
+      projectCount: projectCountMap.get(workspace.id) ?? 0,
+    }));
   }
 
   /**
@@ -183,7 +179,7 @@ export class WorkspaceService {
     workspaceId: string,
     input: WorkspaceUpdateInput
   ): Promise<Result<WorkspaceWithRelations, Error>> {
-    try {
+    return attempt(async () => {
       const updateData: Record<string, unknown> = {};
       if (input.name !== undefined) updateData.name = input.name;
 
@@ -200,29 +196,25 @@ export class WorkspaceService {
       }
 
       return this.getById(workspaceId);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
    * Delete a workspace (cascades to all related data).
    */
   async delete(workspaceId: string): Promise<Result<void, Error>> {
-    try {
+    return attempt(async () => {
       await this.db.delete(workspaces).where(eq(workspaces.id, workspaceId));
       domainEvents.emit('workspace.deleted', { workspaceId });
       return ok(undefined);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
    * List workspaces with filtering.
    */
   async list(options: WorkspaceListOptions = {}): Promise<Result<WorkspaceWithRelations[], Error>> {
-    try {
+    return attempt(async () => {
       const { filters = {}, sortBy = 'name', sortOrder = 'asc' } = options;
 
       // Build where conditions
@@ -269,58 +261,12 @@ export class WorkspaceService {
         .where(whereClause)
         .orderBy(orderFn(sortColumn));
 
-      // Get all members and project counts
-      const wsIds = workspaceRows.map((w) => w.id);
-
-      if (wsIds.length === 0) {
-        return ok([]);
-      }
-
-      const [allMembers, projectCounts] = await Promise.all([
-        this.db
-          .select({
-            member: workspaceMembers,
-            user: users,
-          })
-          .from(workspaceMembers)
-          .innerJoin(users, eq(workspaceMembers.userId, users.id))
-          .where(inArray(workspaceMembers.workspaceId, wsIds)),
-        this.db
-          .select({ workspaceId: projects.workspaceId, count: sql<number>`COUNT(*)::int` })
-          .from(projects)
-          .where(inArray(projects.workspaceId, wsIds))
-          .groupBy(projects.workspaceId),
-      ]);
-
-      // Build maps
-      const membersMap = new Map<string, WorkspaceMemberWithUser[]>();
-      const projectCountMap = new Map<string, number>();
-
-      for (const row of allMembers) {
-        const existing = membersMap.get(row.member.workspaceId) || [];
-        existing.push({ ...row.member, user: row.user });
-        membersMap.set(row.member.workspaceId, existing);
-      }
-
-      for (const pc of projectCounts) {
-        projectCountMap.set(pc.workspaceId, pc.count);
-      }
-
-      // Build result
-      const result: WorkspaceWithRelations[] = workspaceRows.map((workspace) => ({
-        ...workspace,
-        members: membersMap.get(workspace.id) || [],
-        projectCount: projectCountMap.get(workspace.id) ?? 0,
-      }));
-
-      return ok(result);
-    } catch (error) {
-      return err(toError(error));
-    }
+      return ok(await this.hydrate(workspaceRows));
+    });
   }
 
   async getAgentAiSettings(workspaceId: string): Promise<Result<WorkspaceAiSettings, Error>> {
-    try {
+    return attempt(async () => {
       const [workspace] = await this.db
         .select({
           allowedAgentModels: workspaces.allowedAgentModels,
@@ -339,16 +285,14 @@ export class WorkspaceService {
         allowedModels: sanitizedModels,
         defaultAgentId: workspace.defaultAgentId,
       });
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   async updateAgentAiSettings(
     workspaceId: string,
     input: UpdateWorkspaceAiSettings
   ): Promise<Result<WorkspaceAiSettings, Error>> {
-    try {
+    return attempt(async () => {
       const [updated] = await this.db
         .update(workspaces)
         .set({
@@ -363,9 +307,7 @@ export class WorkspaceService {
       }
 
       return this.getAgentAiSettings(workspaceId);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -380,7 +322,7 @@ export class WorkspaceService {
       Error
     >
   > {
-    try {
+    return attempt(async () => {
       const limit = Math.max(1, Math.min(100, options.limit ?? 20));
       const conditions: SQL[] = [eq(projects.workspaceId, workspaceId)];
 
@@ -477,9 +419,7 @@ export class WorkspaceService {
       const nextCursor = hasMore && last ? { createdAt: last.createdAt, id: last.id } : null;
 
       return ok({ items, nextCursor });
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   // === Member Management ===
@@ -494,7 +434,7 @@ export class WorkspaceService {
    * Add a member to a workspace. `addedBy` must be a member allowed to grant `role`.
    */
   async addMember(input: AddMemberInput): Promise<Result<WorkspaceMemberWithUser, Error>> {
-    try {
+    return attempt(async () => {
       const result = await this.db.transaction(async (tx) => {
         const members = await this.lockMembers(tx, input.workspaceId);
         const actorRole = members.get(input.addedBy) ?? null;
@@ -532,16 +472,14 @@ export class WorkspaceService {
         });
       }
       return result;
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
    * Change a member's role. `updatedBy` must be allowed to make the change.
    */
   async updateMember(input: UpdateMemberInput): Promise<Result<WorkspaceMemberWithUser, Error>> {
-    try {
+    return attempt(async () => {
       const result = await this.db.transaction(async (tx) => {
         const members = await this.lockMembers(tx, input.workspaceId);
         const actorRole = members.get(input.updatedBy) ?? null;
@@ -584,16 +522,14 @@ export class WorkspaceService {
         });
       }
       return result;
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
    * Remove a member (or leave, when `removedBy === userId`).
    */
   async removeMember(input: RemoveMemberInput): Promise<Result<void, Error>> {
-    try {
+    return attempt(async () => {
       const result = await this.db.transaction(async (tx) => {
         const members = await this.lockMembers(tx, input.workspaceId);
         const targetRole = members.get(input.userId);
@@ -636,9 +572,7 @@ export class WorkspaceService {
         domainEvents.emit('member.left', { workspaceId: input.workspaceId, userId: input.userId });
       }
       return result;
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -648,7 +582,7 @@ export class WorkspaceService {
   async transferOwnership(
     input: TransferOwnershipInput
   ): Promise<Result<WorkspaceMemberWithUser, Error>> {
-    try {
+    return attempt(async () => {
       const result = await this.db.transaction(async (tx) => {
         const members = await this.lockMembers(tx, input.workspaceId);
         if (members.get(input.fromUserId) !== 'owner') {
@@ -699,9 +633,7 @@ export class WorkspaceService {
         });
       }
       return result;
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /** Lock and return the workspace's members (userId -> role) for a mutation. */
@@ -728,7 +660,7 @@ export class WorkspaceService {
     workspaceId: string,
     userId: string
   ): Promise<Result<WorkspaceRole | null, Error>> {
-    try {
+    return attempt(async () => {
       if (!isUuid(workspaceId) || !isUuid(userId)) {
         return ok(null);
       }
@@ -740,9 +672,7 @@ export class WorkspaceService {
         );
 
       return ok(member && isWorkspaceRole(member.role) ? member.role : null);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**

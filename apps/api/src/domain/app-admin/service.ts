@@ -4,7 +4,7 @@ import type { Database } from '../../db/index.js';
 import { users } from '../../db/index.js';
 import type { AppRole, Result } from '@flowtask/shared';
 import { err, ok } from '@flowtask/shared';
-import { toError } from '../workspace/errors.js';
+import { attempt } from '../workspace/errors.js';
 import type {
   AppContext,
   AppUserSummary,
@@ -33,7 +33,7 @@ export class AppAdminService {
   constructor(private db: Database) {}
 
   async getAppContext(userId: string): Promise<Result<AppContext, Error>> {
-    try {
+    return attempt(async () => {
       const [user] = await this.db
         .select({
           id: users.id,
@@ -52,13 +52,11 @@ export class AppAdminService {
         appRole,
         isAppManager: appRole === 'app_manager',
       });
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   async listUsers(input: ListAppUsersInput = {}): Promise<Result<ListAppUsersResult, Error>> {
-    try {
+    return attempt(async () => {
       const limit = Math.min(Math.max(input.limit ?? 20, 1), 100);
       const offset = Math.max(input.offset ?? 0, 0);
       const search = input.search?.trim();
@@ -88,13 +86,11 @@ export class AppAdminService {
         limit,
         offset,
       });
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   async updateUserRole(input: UpdateUserRoleInput): Promise<Result<AppUserSummary, Error>> {
-    try {
+    return attempt(async () => {
       const actorContext = await this.getAppContext(input.actorUserId);
       if (!actorContext.ok) {
         return err(actorContext.error);
@@ -139,8 +135,6 @@ export class AppAdminService {
       }
 
       return ok(toSummary(updated));
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 }

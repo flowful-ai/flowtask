@@ -25,24 +25,36 @@ import {
   Zap,
 } from 'lucide-react';
 import clsx from 'clsx';
-import { Dialog, Kbd, Spinner, toast } from '../ui';
+import { Dialog, Kbd, Spinner } from '../ui';
 import { useCurrentWorkspace, useProjects, useSearch } from '../../hooks/queries';
 import { useUiStore } from '../../stores/ui';
 import { useWorkspaceStore } from '../../stores/workspace';
 import { readRecents, recordRecent, type RecentItem } from '../../lib/recent';
 import { modKeyLabel } from '../../lib/hotkeys';
+import { copyTaskLink } from '../../lib/task-link';
 import type { SearchTaskHit } from '../../api/types';
 import { useDebouncedValue } from '../../lib/useDebouncedValue';
 import { useDefaultProjectId, useRouteProjectId } from './useCurrentProject';
+import { NAV_SHORTCUTS } from './shortcuts';
 
 interface PaletteAction {
   id: string;
   label: string;
   icon: ReactNode;
-  keys?: string[];
+  keys?: readonly string[];
   keywords?: string;
   run: () => void;
 }
+
+/** "Go to" actions for the g-then pages; Projects is the "All projects" navigation entry. */
+const GO_TO_PAGES: Partial<
+  Record<(typeof NAV_SHORTCUTS)[number]['href'], Pick<PaletteAction, 'icon' | 'keywords'>>
+> = {
+  '/inbox': { icon: <Inbox />, keywords: 'notifications' },
+  '/my-tasks': { icon: <Target />, keywords: 'assigned me' },
+  '/views': { icon: <Zap />, keywords: 'smart filters' },
+  '/settings': { icon: <Settings />, keywords: 'preferences' },
+};
 
 /** Wrap the query words found in `text` in <b>. */
 function Highlight({ text, query }: { text: string; query: string }) {
@@ -142,38 +154,11 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
         openCreateTask({ projectId: defaultProjectId });
       },
     },
-    {
-      id: 'go-inbox',
-      label: 'Go to Inbox',
-      icon: <Inbox />,
-      keys: ['G', 'I'],
-      keywords: 'notifications',
-      run: go('/inbox'),
-    },
-    {
-      id: 'go-my-tasks',
-      label: 'Go to My tasks',
-      icon: <Target />,
-      keys: ['G', 'M'],
-      keywords: 'assigned me',
-      run: go('/my-tasks'),
-    },
-    {
-      id: 'go-views',
-      label: 'Go to Views',
-      icon: <Zap />,
-      keys: ['G', 'V'],
-      keywords: 'smart filters',
-      run: go('/views'),
-    },
-    {
-      id: 'go-settings',
-      label: 'Go to Settings',
-      icon: <Settings />,
-      keys: ['G', 'S'],
-      keywords: 'preferences',
-      run: go('/settings'),
-    },
+    ...NAV_SHORTCUTS.flatMap(({ href, keys, label }) => {
+      const page = GO_TO_PAGES[href];
+      if (!page) return [];
+      return [{ id: `go-${href.slice(1)}`, label: `Go to ${label}`, keys, ...page, run: go(href) }];
+    }),
   ];
   if (routeProjectId && viewMode) {
     const next = viewMode === 'kanban' ? 'list' : 'kanban';
@@ -195,12 +180,8 @@ function PaletteBody({ onClose }: { onClose: () => void }) {
       icon: <Copy />,
       keywords: 'share url clipboard',
       run: () => {
-        const url = `${window.location.origin}/task/${activeTaskId}`;
         onClose();
-        navigator.clipboard.writeText(url).then(
-          () => toast.success('Link copied'),
-          () => toast.error('Could not copy the link')
-        );
+        copyTaskLink(activeTaskId);
       },
     });
   }

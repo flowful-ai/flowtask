@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import {
   FolderKanban,
@@ -16,6 +17,7 @@ import {
   Trash2,
   RotateCcw,
   CircleDot,
+  type LucideIcon,
 } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { useAuthStore } from '../stores/auth';
@@ -24,107 +26,95 @@ import { queryKeys } from '../api/queryKeys';
 import type { TaskDto, WorkspaceActivityItemDto as WorkspaceActivityItem } from '../api/types';
 import { Button, Card, EmptyState, ErrorState } from '../components/ui';
 import { useCurrentWorkspace, useProjects, useWorkspaceActivity } from '../hooks/queries';
+import { longRelativeTime } from '../lib/time';
 import clsx from 'clsx';
 
 type DashboardTask = Pick<TaskDto, 'id' | 'dueDate' | 'state'>;
 
 const ACTIVITY_PAGE_SIZE = 20;
 
-function formatRelativeTime(dateStr: string): string {
-  const date = new Date(dateStr);
-  const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffMins = Math.floor(diffMs / 60000);
-  const diffHours = Math.floor(diffMins / 60);
-  const diffDays = Math.floor(diffHours / 24);
-
-  if (diffMins < 1) return 'Just now';
-  if (diffMins < 60) return `${diffMins} minute${diffMins === 1 ? '' : 's'} ago`;
-  if (diffHours < 24) return `${diffHours} hour${diffHours === 1 ? '' : 's'} ago`;
-  if (diffDays < 30) return `${diffDays} day${diffDays === 1 ? '' : 's'} ago`;
-  return date.toLocaleDateString();
+interface ActivityPresentation {
+  icon: LucideIcon;
+  iconClass: string;
+  bgClass: string;
+  label: string;
 }
 
-function getActivityPresentation(eventType: WorkspaceActivityItem['eventType']) {
-  switch (eventType) {
-    case 'created':
-      return {
-        icon: Plus,
-        iconClass: 'text-emerald-600',
-        bgClass: 'bg-emerald-100',
-        label: 'created this task',
-      };
-    case 'updated':
-      return {
-        icon: Sparkles,
-        iconClass: 'text-blue-600',
-        bgClass: 'bg-blue-100',
-        label: 'updated this task',
-      };
-    case 'moved':
-      return {
-        icon: ArrowRightLeft,
-        iconClass: 'text-indigo-600',
-        bgClass: 'bg-indigo-100',
-        label: 'moved this task',
-      };
-    case 'assigned':
-      return {
-        icon: UserPlus,
-        iconClass: 'text-cyan-600',
-        bgClass: 'bg-cyan-100',
-        label: 'assigned someone',
-      };
-    case 'unassigned':
-      return {
-        icon: UserMinus,
-        iconClass: 'text-slate-600',
-        bgClass: 'bg-slate-200',
-        label: 'removed an assignee',
-      };
-    case 'labeled':
-      return {
-        icon: Tag,
-        iconClass: 'text-amber-600',
-        bgClass: 'bg-amber-100',
-        label: 'added a label',
-      };
-    case 'unlabeled':
-      return {
-        icon: Tag,
-        iconClass: 'text-neutral-600',
-        bgClass: 'bg-neutral-200',
-        label: 'removed a label',
-      };
-    case 'commented':
-      return {
-        icon: MessageSquare,
-        iconClass: 'text-fuchsia-600',
-        bgClass: 'bg-fuchsia-100',
-        label: 'commented',
-      };
-    case 'deleted':
-      return {
-        icon: Trash2,
-        iconClass: 'text-red-600',
-        bgClass: 'bg-red-100',
-        label: 'deleted this task',
-      };
-    case 'restored':
-      return {
-        icon: RotateCcw,
-        iconClass: 'text-green-700',
-        bgClass: 'bg-green-100',
-        label: 'restored this task',
-      };
-    default:
-      return {
-        icon: CircleDot,
-        iconClass: 'text-neutral-600',
-        bgClass: 'bg-neutral-200',
-        label: 'changed this task',
-      };
-  }
+const ACTIVITY_PRESENTATION: Record<WorkspaceActivityItem['eventType'], ActivityPresentation> = {
+  created: {
+    icon: Plus,
+    iconClass: 'text-emerald-600',
+    bgClass: 'bg-emerald-100',
+    label: 'created this task',
+  },
+  updated: {
+    icon: Sparkles,
+    iconClass: 'text-blue-600',
+    bgClass: 'bg-blue-100',
+    label: 'updated this task',
+  },
+  moved: {
+    icon: ArrowRightLeft,
+    iconClass: 'text-indigo-600',
+    bgClass: 'bg-indigo-100',
+    label: 'moved this task',
+  },
+  assigned: {
+    icon: UserPlus,
+    iconClass: 'text-cyan-600',
+    bgClass: 'bg-cyan-100',
+    label: 'assigned someone',
+  },
+  unassigned: {
+    icon: UserMinus,
+    iconClass: 'text-slate-600',
+    bgClass: 'bg-slate-200',
+    label: 'removed an assignee',
+  },
+  labeled: {
+    icon: Tag,
+    iconClass: 'text-amber-600',
+    bgClass: 'bg-amber-100',
+    label: 'added a label',
+  },
+  unlabeled: {
+    icon: Tag,
+    iconClass: 'text-neutral-600',
+    bgClass: 'bg-neutral-200',
+    label: 'removed a label',
+  },
+  commented: {
+    icon: MessageSquare,
+    iconClass: 'text-fuchsia-600',
+    bgClass: 'bg-fuchsia-100',
+    label: 'commented',
+  },
+  deleted: {
+    icon: Trash2,
+    iconClass: 'text-red-600',
+    bgClass: 'bg-red-100',
+    label: 'deleted this task',
+  },
+  restored: {
+    icon: RotateCcw,
+    iconClass: 'text-green-700',
+    bgClass: 'bg-green-100',
+    label: 'restored this task',
+  },
+};
+
+/** For event types this build does not know yet. */
+const FALLBACK_PRESENTATION: ActivityPresentation = {
+  icon: CircleDot,
+  iconClass: 'text-neutral-600',
+  bgClass: 'bg-neutral-200',
+  label: 'changed this task',
+};
+
+function getActivityPresentation(
+  eventType: WorkspaceActivityItem['eventType']
+): ActivityPresentation {
+  return ACTIVITY_PRESENTATION[eventType] ?? FALLBACK_PRESENTATION;
 }
 
 function activityText(item: WorkspaceActivityItem): string {
@@ -135,6 +125,58 @@ function activityText(item: WorkspaceActivityItem): string {
     return `${attributedActor} updated ${item.fieldName}`;
   }
   return `${attributedActor} ${presentation.label}`;
+}
+
+interface StatCardProps {
+  /** Gradient and entrance-stagger classes. */
+  className: string;
+  label: string;
+  value: number;
+  loading: boolean;
+  error: boolean;
+  icon: ReactNode;
+  iconBgClass: string;
+  footerClass: string;
+  footerIcon?: ReactNode;
+  /** Footer text when `value` is above zero. */
+  activeText: string;
+  emptyText: string;
+}
+
+function StatCard({
+  className,
+  label,
+  value,
+  loading,
+  error,
+  icon,
+  iconBgClass,
+  footerClass,
+  footerIcon,
+  activeText,
+  emptyText,
+}: StatCardProps) {
+  return (
+    <div className={clsx('card card-hover p-6 opacity-0 animate-slide-up', className)}>
+      <div className="flex items-center justify-between">
+        <div>
+          <p className="text-sm font-medium text-neutral-600">{label}</p>
+          <p className="text-3xl font-display font-bold text-neutral-900 mt-1">
+            {loading ? '...' : value}
+          </p>
+        </div>
+        <div
+          className={clsx('w-12 h-12 rounded-2xl flex items-center justify-center', iconBgClass)}
+        >
+          {icon}
+        </div>
+      </div>
+      <div className={clsx('mt-4 flex items-center text-sm', footerClass)}>
+        {footerIcon}
+        <span>{error ? "Couldn't load task stats" : value > 0 ? activeText : emptyText}</span>
+      </div>
+    </div>
+  );
 }
 
 async function fetchProjectTasks(projectId: string): Promise<DashboardTask[]> {
@@ -241,75 +283,43 @@ export function DashboardPage() {
 
       {/* Quick stats */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-        <div className="card card-hover p-6 stat-gradient-green opacity-0 animate-slide-up stagger-1">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium text-neutral-600">Completed</p>
-              <p className="text-3xl font-display font-bold text-neutral-900 mt-1">
-                {statsLoading ? '...' : (taskStats?.completed ?? 0)}
-              </p>
-            </div>
-            <div className="w-12 h-12 rounded-2xl bg-emerald-100 flex items-center justify-center">
-              <CheckCircle className="w-6 h-6 text-emerald-600" />
-            </div>
-          </div>
-          <div className="mt-4 flex items-center text-sm text-emerald-600">
-            <Sparkles className="w-4 h-4 mr-1" />
-            <span>
-              {statsError
-                ? "Couldn't load task stats"
-                : (taskStats?.completed ?? 0) > 0
-                  ? 'Tasks in done states'
-                  : 'No completed tasks yet'}
-            </span>
-          </div>
-        </div>
-
-        <div className="card card-hover p-6 stat-gradient-blue opacity-0 animate-slide-up stagger-2">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium text-neutral-600">In Progress</p>
-              <p className="text-3xl font-display font-bold text-neutral-900 mt-1">
-                {statsLoading ? '...' : (taskStats?.inProgress ?? 0)}
-              </p>
-            </div>
-            <div className="w-12 h-12 rounded-2xl bg-blue-100 flex items-center justify-center">
-              <Clock className="w-6 h-6 text-blue-600" />
-            </div>
-          </div>
-          <div className="mt-4 flex items-center text-sm text-blue-600">
-            <span>
-              {statsError
-                ? "Couldn't load task stats"
-                : (taskStats?.inProgress ?? 0) > 0
-                  ? 'Tasks actively being worked on'
-                  : 'No active tasks'}
-            </span>
-          </div>
-        </div>
-
-        <div className="card card-hover p-6 stat-gradient-red opacity-0 animate-slide-up stagger-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium text-neutral-600">Overdue</p>
-              <p className="text-3xl font-display font-bold text-neutral-900 mt-1">
-                {statsLoading ? '...' : (taskStats?.overdue ?? 0)}
-              </p>
-            </div>
-            <div className="w-12 h-12 rounded-2xl bg-red-100 flex items-center justify-center">
-              <AlertCircle className="w-6 h-6 text-red-600" />
-            </div>
-          </div>
-          <div className="mt-4 flex items-center text-sm text-neutral-500">
-            <span>
-              {statsError
-                ? "Couldn't load task stats"
-                : (taskStats?.overdue ?? 0) > 0
-                  ? 'Requires attention'
-                  : 'Nothing overdue'}
-            </span>
-          </div>
-        </div>
+        <StatCard
+          className="stat-gradient-green stagger-1"
+          label="Completed"
+          value={taskStats?.completed ?? 0}
+          loading={statsLoading}
+          error={statsError}
+          icon={<CheckCircle className="w-6 h-6 text-emerald-600" />}
+          iconBgClass="bg-emerald-100"
+          footerClass="text-emerald-600"
+          footerIcon={<Sparkles className="w-4 h-4 mr-1" />}
+          activeText="Tasks in done states"
+          emptyText="No completed tasks yet"
+        />
+        <StatCard
+          className="stat-gradient-blue stagger-2"
+          label="In Progress"
+          value={taskStats?.inProgress ?? 0}
+          loading={statsLoading}
+          error={statsError}
+          icon={<Clock className="w-6 h-6 text-blue-600" />}
+          iconBgClass="bg-blue-100"
+          footerClass="text-blue-600"
+          activeText="Tasks actively being worked on"
+          emptyText="No active tasks"
+        />
+        <StatCard
+          className="stat-gradient-red stagger-3"
+          label="Overdue"
+          value={taskStats?.overdue ?? 0}
+          loading={statsLoading}
+          error={statsError}
+          icon={<AlertCircle className="w-6 h-6 text-red-600" />}
+          iconBgClass="bg-red-100"
+          footerClass="text-neutral-500"
+          activeText="Requires attention"
+          emptyText="Nothing overdue"
+        />
       </div>
 
       {/* Projects Section */}
@@ -461,7 +471,7 @@ export function DashboardPage() {
                           <span className="mx-1.5">•</span>
                           <span>{activity.task.project.name}</span>
                           <span className="mx-1.5">•</span>
-                          <span>{formatRelativeTime(activity.createdAt)}</span>
+                          <span>{longRelativeTime(activity.createdAt)}</span>
                         </p>
                       </div>
                     </Link>

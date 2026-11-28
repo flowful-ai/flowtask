@@ -7,7 +7,8 @@ import { useEffect, useState } from 'react';
 import { Dialog } from '../ui';
 import { useTask } from '../../hooks/queries';
 import { TaskDetailView } from './detail/TaskDetailView';
-import { taskKeyOf, type DetailState, type TaskDetail } from './detail/types';
+import { taskKeyOf } from '../task-display/TaskCard';
+import type { DetailState, TaskDetail } from './detail/types';
 
 export type { TaskDetail } from './detail/types';
 
@@ -43,9 +44,7 @@ export function TaskDetailSheet({
   return (
     <Dialog
       open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
+      onClose={onClose}
       variant="sheet"
       size="full"
       title={task ? `${taskKeyOf(task)}: ${task.title}` : 'Task'}

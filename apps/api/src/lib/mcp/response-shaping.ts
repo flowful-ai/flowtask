@@ -5,6 +5,8 @@ import type {
   TaskWithRelations,
 } from '../../domain/index.js';
 import { UNTRUSTED_TEXT_KEY } from '../../domain/index.js';
+import { toStateSnapshot } from '../../domain/task/validation.js';
+import { formatTaskKey } from '@flowtask/shared';
 import { ToolExecutionError } from './errors.js';
 import type { JsonRecord } from './json-schema-zod.js';
 import {
@@ -115,8 +117,8 @@ export function resolveTaskProjectionArgs(args: JsonRecord): TaskProjectionOptio
   return viewArgs;
 }
 
-export function taskKey(task: Pick<TaskWithRelations, 'project' | 'sequenceNumber'>): string {
-  return `${task.project.identifier}-${task.sequenceNumber}`;
+function taskKey(task: TaskWithRelations): string {
+  return task.key ?? formatTaskKey(task.project.identifier, task.sequenceNumber);
 }
 
 function summarizeUser(user: { id: string; name: string | null; email: string }) {
@@ -170,9 +172,7 @@ function modelTask(task: TaskForModel): ToolOutput {
     createdAt: task.createdAt,
     updatedAt: task.updatedAt,
     deletedAt: task.deletedAt,
-    state: task.state
-      ? { id: task.state.id, name: task.state.name, category: task.state.category }
-      : null,
+    state: task.state ? toStateSnapshot(task.state) : null,
     project: task.project,
     assignees: task.assignees.map(summarizeUser),
     labels: task.labels.map((label) => ({ id: label.id, name: label.name, color: label.color })),
@@ -218,14 +218,9 @@ export function projectTask(task: TaskForModel, options: TaskProjectionOptions):
 export function projectTaskList(
   tasks: TaskWithRelations[],
   total: number,
-  options: TaskProjectionOptions,
-  nextCursor?: string
-): { total: number; tasks: ToolOutput[]; nextCursor?: string } {
-  return {
-    total,
-    tasks: tasks.map((task) => projectTask(task, options)),
-    ...(nextCursor ? { nextCursor } : {}),
-  };
+  options: TaskProjectionOptions
+): { total: number; tasks: ToolOutput[] } {
+  return { total, tasks: tasks.map((task) => projectTask(task, options)) };
 }
 
 const WRITE_PROJECTION: TaskProjectionOptions = {

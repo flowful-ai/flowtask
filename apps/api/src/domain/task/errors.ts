@@ -53,6 +53,3 @@ export class TaskError extends Error {
 export function isTaskError(error: Error): error is TaskError {
   return error instanceof TaskError;
 }
-
-/** Normalise anything caught into an Error (TaskError passes through). */
-export { toError } from '../workspace/errors.js';

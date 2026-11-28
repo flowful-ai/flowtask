@@ -16,6 +16,7 @@ export const OutgoingWebhookEventSelectorSchema = z.union([
   OutgoingWebhookEventSchema,
   z.literal('*'),
 ]);
+export type OutgoingWebhookEventSelector = z.infer<typeof OutgoingWebhookEventSelectorSchema>;
 
 export const CreateOutgoingWebhookSchema = z.object({
   workspaceId: z.string().uuid(),

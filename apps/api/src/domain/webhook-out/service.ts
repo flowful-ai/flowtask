@@ -14,10 +14,12 @@ import {
   type JsonObject,
   type OutgoingWebhookDeliveryStatus,
   type OutgoingWebhookEvent,
+  type OutgoingWebhookEventSelector,
   type Result,
   toJsonObject,
 } from '@flowtask/shared';
 import { enqueueJob } from '../jobs/queue.js';
+import { attemptWith } from '../workspace/errors.js';
 import { JOB_TYPES } from '../jobs/types.js';
 import { generateWebhookSecret, maskWebhookSecret } from './signing.js';
 import { assertSafeWebhookUrl, WebhookUrlError, type SafeUrlOptions } from './ssrf.js';
@@ -48,12 +50,6 @@ export class OutgoingWebhookError extends Error {
     return 400;
   }
 }
-
-/** Event selector stored on a webhook: a specific event, or '*' for all. */
-export type OutgoingWebhookEventSelector = OutgoingWebhookEvent | '*';
-
-/** Event name of a delivery: a domain event, or 'ping' for test deliveries. */
-export type OutgoingDeliveryEvent = OutgoingWebhookEvent | 'ping';
 
 export interface OutgoingWebhookView {
   id: string;
@@ -158,7 +154,7 @@ function toDeliveryView(row: OutgoingWebhookDelivery): OutgoingWebhookDeliveryVi
   };
 }
 
-function toError(error: unknown): OutgoingWebhookError {
+function toWebhookError(error: Error): OutgoingWebhookError {
   if (error instanceof OutgoingWebhookError) return error;
   if (error instanceof WebhookUrlError) return new OutgoingWebhookError(error.code, error.message);
   console.error('[outgoing-webhooks]', error);
@@ -176,35 +172,31 @@ export class OutgoingWebhookService {
   }
 
   async list(workspaceId: string): Promise<Result<OutgoingWebhookView[], OutgoingWebhookError>> {
-    try {
+    return attemptWith(toWebhookError, async () => {
       const rows = await this.db
         .select()
         .from(outgoingWebhooks)
         .where(eq(outgoingWebhooks.workspaceId, workspaceId))
         .orderBy(desc(outgoingWebhooks.createdAt), desc(outgoingWebhooks.id));
       return ok(rows.map(toView));
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   async getById(id: string): Promise<Result<OutgoingWebhookView, OutgoingWebhookError>> {
-    try {
+    return attemptWith(toWebhookError, async () => {
       const [row] = await this.db
         .select()
         .from(outgoingWebhooks)
         .where(eq(outgoingWebhooks.id, id));
       if (!row) return err(new OutgoingWebhookError('NOT_FOUND', 'Webhook not found'));
       return ok(toView(row));
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   async create(
     input: CreateOutgoingWebhookInput
   ): Promise<Result<OutgoingWebhookWithSecret, OutgoingWebhookError>> {
-    try {
+    return attemptWith(toWebhookError, async () => {
       const events = normalizeEvents(input.events);
       if (!events)
         return err(new OutgoingWebhookError('INVALID_EVENTS', 'Unknown or empty event list'));
@@ -225,9 +217,7 @@ export class OutgoingWebhookService {
         .returning();
       if (!row) return err(new OutgoingWebhookError('INTERNAL', 'Failed to create webhook'));
       return ok({ ...toView(row), secret });
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /** Update a webhook. `secret` is set in the result only when rotateSecret was requested. */
@@ -235,7 +225,7 @@ export class OutgoingWebhookService {
     id: string,
     input: UpdateOutgoingWebhookInput
   ): Promise<Result<OutgoingWebhookView & { secret?: string }, OutgoingWebhookError>> {
-    try {
+    return attemptWith(toWebhookError, async () => {
       const patch: Partial<typeof outgoingWebhooks.$inferInsert> = { updatedAt: new Date() };
       if (input.url !== undefined) {
         await assertSafeWebhookUrl(input.url, this.urlPolicy);
@@ -259,22 +249,18 @@ export class OutgoingWebhookService {
         .returning();
       if (!row) return err(new OutgoingWebhookError('NOT_FOUND', 'Webhook not found'));
       return ok(secret ? { ...toView(row), secret } : toView(row));
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   async delete(id: string): Promise<Result<void, OutgoingWebhookError>> {
-    try {
+    return attemptWith(toWebhookError, async () => {
       const rows = await this.db
         .delete(outgoingWebhooks)
         .where(eq(outgoingWebhooks.id, id))
         .returning({ id: outgoingWebhooks.id });
       if (rows.length === 0) return err(new OutgoingWebhookError('NOT_FOUND', 'Webhook not found'));
       return ok(undefined);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /** Deliveries for a webhook, newest first, keyset-paginated. */
@@ -287,7 +273,7 @@ export class OutgoingWebhookService {
       OutgoingWebhookError
     >
   > {
-    try {
+    return attemptWith(toWebhookError, async () => {
       const limit = Math.max(1, Math.min(100, opts.limit ?? 20));
       const conditions = [eq(outgoingWebhookDeliveries.webhookId, webhookId)];
       if (opts.cursor) {
@@ -314,14 +300,12 @@ export class OutgoingWebhookService {
         items: page.map(toDeliveryView),
         nextCursor: rows.length > limit && last ? encodeDateCursor(last) : null,
       });
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /** Queue a 'ping' delivery (sent even when the webhook is disabled). */
   async sendTest(webhookId: string): Promise<Result<{ deliveryId: string }, OutgoingWebhookError>> {
-    try {
+    return attemptWith(toWebhookError, async () => {
       const deliveryId = await this.db.transaction(async (tx) => {
         const [hook] = await tx
           .select({ id: outgoingWebhooks.id, workspaceId: outgoingWebhooks.workspaceId })
@@ -347,9 +331,7 @@ export class OutgoingWebhookService {
       });
       if (!deliveryId) return err(new OutgoingWebhookError('NOT_FOUND', 'Webhook not found'));
       return ok({ deliveryId });
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -365,7 +347,7 @@ export class OutgoingWebhookService {
     event: OutgoingWebhookEvent,
     data: JsonObject | (() => Promise<JsonObject>)
   ): Promise<Result<number, OutgoingWebhookError>> {
-    try {
+    return attemptWith(toWebhookError, async () => {
       const hooks = await this.db
         .select({ id: outgoingWebhooks.id })
         .from(outgoingWebhooks)
@@ -395,8 +377,6 @@ export class OutgoingWebhookService {
         return deliveries.length;
       });
       return ok(count);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 }

@@ -9,6 +9,7 @@ import clsx from 'clsx';
 import { Avatar, Button, IconButton, Kbd, Textarea } from '../../ui';
 import type { PickerMember } from '../AssigneePicker';
 import { modKeyLabel } from '../../../lib/hotkeys';
+import { matchesMember } from '../../../lib/members';
 import {
   activeMentionQuery,
   decodeMentions,
@@ -61,13 +62,7 @@ export function CommentComposer({
 
   const suggestions = useMemo(() => {
     if (!mention) return [];
-    const q = mention.query.toLowerCase();
-    return members
-      .filter(
-        (m) =>
-          (m.user.name ?? '').toLowerCase().includes(q) || m.user.email.toLowerCase().includes(q)
-      )
-      .slice(0, MAX_SUGGESTIONS);
+    return members.filter((m) => matchesMember(m, mention.query)).slice(0, MAX_SUGGESTIONS);
   }, [members, mention]);
   const menuOpen = mention !== null && suggestions.length > 0;
 

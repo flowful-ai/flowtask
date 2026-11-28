@@ -138,9 +138,7 @@ export function LabelsSettings({ projectId, labels }: LabelsSettingsProps) {
 
       <ConfirmDialog
         open={deleteTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
-        }}
+        onClose={() => setDeleteTarget(null)}
         title={`Delete label "${deleteTarget?.name ?? ''}"?`}
         description="It is removed from every task. This action cannot be undone."
         confirmLabel="Delete"
