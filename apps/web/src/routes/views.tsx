@@ -181,9 +181,7 @@ export function ViewsPage() {
 
       <ConfirmDialog
         open={deleteTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
-        }}
+        onClose={() => setDeleteTarget(null)}
         title={`Delete view "${deleteTarget?.name ?? ''}"?`}
         description="Its public share links stop working. This action cannot be undone."
         confirmLabel="Delete"

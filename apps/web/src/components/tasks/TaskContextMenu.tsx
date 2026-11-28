@@ -1,7 +1,7 @@
 import { useState, type ReactNode, type MouseEvent } from 'react';
 import { Check, UserPlus } from 'lucide-react';
-import type { TaskPriority } from '@flowtask/shared';
 import { useAuthStore } from '../../stores/auth';
+import { PRIORITY_OPTIONS } from '../../lib/priority';
 import { useTaskRelationsMutations, useUpdateTask } from '../../hooks/queries';
 import {
   ColorDot,
@@ -32,14 +32,6 @@ interface TaskContextMenuProps {
   onUpdated?: () => void;
   children: ReactNode;
 }
-
-const priorityItems: Array<{ value: TaskPriority | null; label: string; dotColor: string }> = [
-  { value: 'urgent', label: 'Urgent', dotColor: '#dc2626' },
-  { value: 'high', label: 'High', dotColor: '#ea580c' },
-  { value: 'medium', label: 'Medium', dotColor: '#ca8a04' },
-  { value: 'low', label: 'Low', dotColor: '#16a34a' },
-  { value: null, label: 'No priority', dotColor: '#9ca3af' },
-];
 
 /**
  * Right-click (or Shift+F10 / the context-menu key) menu on a task card: a
@@ -94,19 +86,22 @@ export function TaskContextMenu({
           <DropdownMenuSub>
             <DropdownMenuSubTrigger>Priority</DropdownMenuSubTrigger>
             <DropdownMenuSubContent>
-              {priorityItems.map((item) => {
-                const isActive = item.value === (currentPriority || null);
+              {PRIORITY_OPTIONS.map(({ value, label, color }) => {
+                const isActive = value === (currentPriority || 'none');
                 return (
                   <DropdownMenuItem
-                    key={item.label}
-                    icon={<ColorDot color={item.dotColor} size="md" />}
+                    key={value}
+                    icon={<ColorDot color={color} size="md" />}
                     onSelect={() => {
                       if (!isActive)
-                        updateTask.mutate({ taskId, priority: item.value }, { onSuccess: done });
+                        updateTask.mutate(
+                          { taskId, priority: value === 'none' ? null : value },
+                          { onSuccess: done }
+                        );
                     }}
                   >
                     <span className="flex items-center justify-between gap-2">
-                      {item.label}
+                      {label}
                       {isActive && (
                         <Check className="h-3.5 w-3.5 text-primary-600" aria-label="Current" />
                       )}

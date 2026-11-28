@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Trash2 } from 'lucide-react';
-import { TaskStateCategorySchema, type TaskStateCategory } from '@flowtask/shared/types';
+import type { TaskStateCategory } from '@flowtask/shared';
 import type { TaskStateDto } from '../../api/types';
+import { STATE_CATEGORIES, isStateCategory, stateCategoryLabel } from '../../lib/state-category';
 import { useTaskStateMutations } from '../../hooks/queries';
 import {
   Badge,
@@ -26,12 +27,6 @@ interface EditableState extends TaskStateDto {
   colorTouched: boolean;
 }
 
-const CATEGORY_LABELS: Record<TaskStateCategory, string> = {
-  backlog: 'Backlog',
-  in_progress: 'In Progress',
-  done: 'Done',
-};
-
 const CATEGORY_TONES: Record<TaskStateCategory, BadgeTone> = {
   backlog: 'neutral',
   in_progress: 'info',
@@ -39,10 +34,6 @@ const CATEGORY_TONES: Record<TaskStateCategory, BadgeTone> = {
 };
 
 const DEFAULT_COLOR = '#9ca3af';
-
-function isCategory(value: string): value is TaskStateCategory {
-  return TaskStateCategorySchema.safeParse(value).success;
-}
 
 export function TaskStatesSettings({ projectId, states }: TaskStatesSettingsProps) {
   const { create, update, remove } = useTaskStateMutations(projectId);
@@ -112,7 +103,7 @@ export function TaskStatesSettings({ projectId, states }: TaskStatesSettingsProp
                       Category
                     </span>
                     <Badge shape="pill" tone={CATEGORY_TONES[state.category]}>
-                      {CATEGORY_LABELS[state.category]}
+                      {stateCategoryLabel(state.category)}
                     </Badge>
                   </div>
 
@@ -166,12 +157,14 @@ export function TaskStatesSettings({ projectId, states }: TaskStatesSettingsProp
             <Select
               value={newCategory}
               onChange={(e) => {
-                if (isCategory(e.target.value)) setNewCategory(e.target.value);
+                if (isStateCategory(e.target.value)) setNewCategory(e.target.value);
               }}
             >
-              <option value="backlog">Backlog</option>
-              <option value="in_progress">In Progress</option>
-              <option value="done">Done</option>
+              {STATE_CATEGORIES.map((category) => (
+                <option key={category} value={category}>
+                  {stateCategoryLabel(category)}
+                </option>
+              ))}
             </Select>
           </Field>
           <Field label="Color" id="new-state-color">
@@ -191,9 +184,7 @@ export function TaskStatesSettings({ projectId, states }: TaskStatesSettingsProp
 
       <ConfirmDialog
         open={deleteTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setDeleteTarget(null);
-        }}
+        onClose={() => setDeleteTarget(null)}
         title={`Delete state "${deleteTarget?.name ?? ''}"?`}
         description="Tasks in this state may lose their column. This action cannot be undone."
         confirmLabel="Delete"

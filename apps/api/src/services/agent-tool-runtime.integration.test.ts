@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { eq, or } from 'drizzle-orm';
 import { AgentToolSchema, type WorkspaceRole } from '@flowtask/shared';
-import { taskRelations, tasks } from '../db/index.js';
+import { smartViews, taskRelations, tasks } from '../db/index.js';
 import { domainEvents } from '../domain/events/bus.js';
 import { TaskService } from '../domain/task/service.js';
 import {
@@ -247,6 +247,83 @@ describe.skipIf(!TEST_DATABASE_URL)('agent tools (integration)', () => {
     await expectToolError(
       run('create_label', { projectId: projectA.projectId, name: 'nope' }, member),
       'FORBIDDEN'
+    );
+  });
+
+  it('update_task replaces labels and assignees in one update; members may only (un)assign themselves', async () => {
+    const taskId = await createTask(owner, projectA.projectId, 'Sets');
+    const updated: Array<{ addedLabelIds: string[]; addedAssigneeIds: string[] }> = [];
+    const off = domainEvents.on('task.updated', (event) => {
+      if (event.task.id === taskId) updated.push(event);
+    });
+    try {
+      const result = await run('update_task', {
+        taskId,
+        title: 'Sets v2',
+        labelIds: [projectA.labelId],
+        assigneeIds: ['me', ws.member.email],
+        return: 'full',
+      });
+      expect(idsOf(field(result.task, 'labels'))).toEqual([projectA.labelId]);
+      expect(idsOf(field(result.task, 'assignees')).sort()).toEqual(
+        [ws.owner.id, ws.member.id].sort()
+      );
+      await domainEvents.idle();
+      expect(updated).toHaveLength(1);
+      expect(updated[0]?.addedLabelIds).toEqual([projectA.labelId]);
+      expect(updated[0]?.addedAssigneeIds.sort()).toEqual([ws.owner.id, ws.member.id].sort());
+    } finally {
+      off();
+    }
+
+    // Removing the owner needs task:assign; the member removing only themselves does not.
+    await expectToolError(run('update_task', { taskId, assigneeIds: ['me'] }, member), 'FORBIDDEN');
+    await run('update_task', { taskId, assigneeIds: [ws.member.email] });
+    const cleared = await run('update_task', { taskId, assigneeIds: [], return: 'full' }, member);
+    expect(field(cleared.task, 'assignees')).toEqual([]);
+  });
+
+  it('runs a smart view page by page; personal views stay hidden; a broken filter errors', async () => {
+    const first = await run('create_task', {
+      projectId: projectB.projectId,
+      title: 'Hot 1',
+      priority: 'urgent',
+    });
+    const second = await run('create_task', {
+      projectId: projectB.projectId,
+      title: 'Hot 2',
+      priority: 'urgent',
+    });
+    const created = await run('create_smart_view', {
+      name: 'Urgent',
+      isPersonal: true,
+      filters: { operator: 'AND', conditions: [{ field: 'priority', op: 'eq', value: 'urgent' }] },
+    });
+    const smartViewId = field(created.smartView, 'id');
+    if (typeof smartViewId !== 'string') throw new Error('create_smart_view returned no id');
+
+    const page1 = await run('run_smart_view', { smartViewId, limit: 1 });
+    expect(page1.smartView).toEqual({ id: smartViewId, name: { untrusted_text: 'Urgent' } });
+    expect(page1.total).toBe(2);
+    const page2 = await run('run_smart_view', { smartViewId, cursor: page1.nextCursor });
+    expect(page2.nextCursor).toBeUndefined();
+    expect([...idsOf(page1.tasks), ...idsOf(page2.tasks)].sort()).toEqual(
+      [first.id, second.id].sort()
+    );
+
+    expect(idsOf((await run('list_smart_views', {}, member)).smartViews)).not.toContain(
+      smartViewId
+    );
+    await expectToolError(run('run_smart_view', { smartViewId }, member), 'NOT_FOUND');
+
+    await testDb()
+      .update(smartViews)
+      .set({ filters: { operator: 'XOR' } })
+      .where(eq(smartViews.id, smartViewId));
+    await expectToolError(
+      run('run_smart_view', { smartViewId }),
+      'VALIDATION_ERROR',
+      /not a valid filter group/
     );
   });
 });

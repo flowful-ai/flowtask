@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { hasPermission, isWorkspacePermission, type WorkspacePermission } from './permissions.js';
+import { hasPermission, type WorkspacePermission } from './permissions.js';
 
 const OWNER_ONLY: WorkspacePermission[] = ['workspace:delete'];
 const ADMIN_AND_UP: WorkspacePermission[] = [
@@ -54,16 +54,8 @@ describe('hasPermission matrix', () => {
     for (const permission of EVERYONE) expect(hasPermission('member', permission)).toBe(true);
   });
 
-  it('lists each permission once, and only known ones', () => {
+  it('lists each permission once', () => {
     const all = [...OWNER_ONLY, ...ADMIN_AND_UP, ...EVERYONE];
     expect(new Set(all).size).toBe(all.length);
-    for (const permission of all) expect(isWorkspacePermission(permission)).toBe(true);
-  });
-});
-
-describe('isWorkspacePermission', () => {
-  it('rejects unknown resource/action combinations', () => {
-    expect(isWorkspacePermission('task:read')).toBe(true);
-    expect(isWorkspacePermission('task:share')).toBe(false);
   });
 });

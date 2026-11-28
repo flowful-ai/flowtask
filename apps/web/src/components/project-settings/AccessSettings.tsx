@@ -4,6 +4,7 @@ import clsx from 'clsx';
 import type { ProjectAccess } from '@flowtask/shared';
 import type { WorkspaceMemberDto as WorkspaceMember } from '../../api/types';
 import { useProjectMembers, useSetProjectAccess, useWorkspaceMembers } from '../../hooks/queries';
+import { matchesMember } from '../../lib/members';
 import {
   Avatar,
   Button,
@@ -91,11 +92,7 @@ export function AccessSettings({ projectId, workspaceId, currentAccess }: Access
   // Filter workspace members for the picker (exclude already selected and admins/owners)
   const availableMembers = (workspaceMembers || []).filter(
     (m: WorkspaceMember) =>
-      !selectedUserIds.has(m.userId) &&
-      m.role === 'member' &&
-      (searchQuery === '' ||
-        m.user.name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        m.user.email.toLowerCase().includes(searchQuery.toLowerCase()))
+      !selectedUserIds.has(m.userId) && m.role === 'member' && matchesMember(m, searchQuery)
   );
 
   // Get selected member details from workspace members

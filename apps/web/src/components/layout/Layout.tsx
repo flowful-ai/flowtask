@@ -25,6 +25,7 @@ import { useUiStore } from '../../stores/ui';
 import { useCurrentWorkspace, useProjects, useUnreadNotificationCount } from '../../hooks/queries';
 import { useRealtimeEvents } from '../../hooks/useRealtimeEvents';
 import { modKeyLabel } from '../../lib/hotkeys';
+import { useMediaQuery } from '../../lib/useMediaQuery';
 import { avatarUrlOf } from '../../lib/account';
 import { AgentChatLauncher } from '../chat/AgentChatLauncher';
 import { ReconnectingBanner } from '../realtime/ConnectionStatus';
@@ -48,20 +49,6 @@ import {
 
 interface LayoutProps {
   children: React.ReactNode;
-}
-
-function useIsDesktop(): boolean {
-  const [isDesktop, setIsDesktop] = useState(
-    () => window.matchMedia('(min-width: 1024px)').matches
-  );
-  useEffect(() => {
-    const mediaQuery = window.matchMedia('(min-width: 1024px)');
-    const onChange = (event: MediaQueryListEvent) => setIsDesktop(event.matches);
-    setIsDesktop(mediaQuery.matches);
-    mediaQuery.addEventListener('change', onChange);
-    return () => mediaQuery.removeEventListener('change', onChange);
-  }, []);
-  return isDesktop;
 }
 
 const navItemClass = (active: boolean) =>
@@ -141,7 +128,7 @@ export function Layout({ children }: LayoutProps) {
   const { data: projects = [] } = useProjects(workspaceId);
   const { data: unread = 0 } = useUnreadNotificationCount(workspaceId);
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const isDesktop = useIsDesktop();
+  const isDesktop = useMediaQuery('(min-width: 1024px)');
 
   // One real-time SSE stream for the current workspace.
   useRealtimeEvents(workspaceId);

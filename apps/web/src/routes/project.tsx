@@ -7,7 +7,7 @@ import { BoardTopBar, type FilterOption } from '../components/board/BoardTopBar'
 import { BoardSkeleton } from '../components/board/BoardSkeleton';
 import { BulkActionBar } from '../components/board/BulkActionBar';
 import { useBoardKeyboard } from '../components/board/useBoardKeyboard';
-import { useIsMobile } from '../components/board/useMediaQuery';
+import { useIsMobile } from '../lib/useMediaQuery';
 import {
   EMPTY_FILTERS,
   applyBoardFilters,

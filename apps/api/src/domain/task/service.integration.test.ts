@@ -7,6 +7,7 @@ import { and, asc, eq, sql } from 'drizzle-orm';
 import {
   createDatabase,
   projectIntegrations,
+  projects,
   taskEvents,
   taskStates,
   tasks,
@@ -172,6 +173,34 @@ describe.skipIf(!TEST_DATABASE_URL)('TaskService (integration)', () => {
           projectId: adminOnly.projectId,
           assigneeIds: [ws.member.id],
         }),
+        'INVALID_ASSIGNEE'
+      );
+    });
+
+    it('keeps an assignee who lost project access when the set is replaced', async () => {
+      const db = testDb();
+      const open = await createProject(db, ws.workspaceId);
+      const task = unwrap(
+        await service.create({
+          projectId: open.projectId,
+          title: 'stale',
+          assigneeIds: [ws.member.id],
+          createdBy: ws.owner.id,
+        })
+      );
+      await db.update(projects).set({ access: 'members' }).where(eq(projects.id, open.projectId));
+
+      const updated = unwrap(
+        await service.update(task.id, {
+          title: 'still editable',
+          assigneeIds: [ws.member.id, ws.owner.id],
+          updatedBy: ws.owner.id,
+        })
+      );
+      expect(updated.assignees.map((u) => u.id).sort()).toEqual([ws.member.id, ws.owner.id].sort());
+      // Adding someone without access is still rejected.
+      expectCode(
+        await service.update(task.id, { assigneeIds: [ws.outsider.id], updatedBy: ws.owner.id }),
         'INVALID_ASSIGNEE'
       );
     });

@@ -6,9 +6,10 @@ import { CircleDot, GitPullRequest } from 'lucide-react';
 import { githubLinkLabel } from '@flowtask/shared/utils';
 import { TaskContextMenu, type ContextMenuState } from '../tasks/TaskContextMenu';
 import { AvatarStack, ColorDot } from '../ui';
-import { PriorityIcon, priorityLabel } from '../board/PriorityIcon';
+import { PriorityIcon } from '../board/PriorityIcon';
 import { isOverdue } from '../board/filters';
 import { projectColor } from '../../lib/color';
+import { hasPriority, priorityLabel } from '../../lib/priority';
 
 /** Modifier keys of the click/keypress that opened a card (ctrl/⌘ toggles selection, shift selects a range). */
 export type TaskOpenEvent = { ctrlKey: boolean; metaKey: boolean; shiftKey: boolean };
@@ -70,7 +71,12 @@ interface TaskCardProps {
   variant?: TaskCardVariant;
 }
 
-export function taskKeyOf(task: Pick<TaskCardTask, 'key' | 'project' | 'sequenceNumber'>): string {
+/** "TF-42": the task's key, else identifier-sequenceNumber. */
+export function taskKeyOf(task: {
+  key?: string;
+  project: { identifier: string };
+  sequenceNumber: number;
+}): string {
   return task.key ?? `${task.project.identifier}-${task.sequenceNumber}`;
 }
 
@@ -281,8 +287,8 @@ function cardClassName(variant: TaskCardVariant, isSelected: boolean): string {
 }
 
 function ariaLabel(task: TaskCardTask): string {
-  const priority = priorityLabel(task.priority);
-  return `${taskKeyOf(task)}: ${task.title}${priority ? `, ${priority} priority` : ''}`;
+  const priority = hasPriority(task.priority) ? `, ${priorityLabel(task.priority)} priority` : '';
+  return `${taskKeyOf(task)}: ${task.title}${priority}`;
 }
 
 function withContextMenu(

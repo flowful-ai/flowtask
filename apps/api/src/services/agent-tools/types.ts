@@ -15,27 +15,13 @@ import type { ToolOutput } from '../../lib/mcp/response-shaping.js';
 export interface ToolServices {
   tasks: Pick<
     TaskService,
-    | 'create'
-    | 'getById'
-    | 'update'
-    | 'move'
-    | 'delete'
-    | 'list'
-    | 'addAssignee'
-    | 'removeAssignee'
-    | 'addLabel'
-    | 'removeLabel'
+    'create' | 'getById' | 'update' | 'move' | 'delete' | 'list' | 'addAssignee' | 'removeAssignee'
   >;
   relations: Pick<TaskRelationService, 'list' | 'add' | 'remove'>;
   projects: Pick<ProjectService, 'createLabel'>;
   comments: Pick<CommentService, 'create' | 'list'>;
   smartViews: Pick<SmartViewService, 'create' | 'getById' | 'list'>;
   githubLinks: Pick<TaskGitHubLinkService, 'linkPr'>;
-  /**
-   * Run task writes in one transaction (TaskService.transaction): all of them
-   * commit or none do, and their domain events are emitted after commit.
-   */
-  withTaskTransaction<T>(fn: (tasks: ToolServices['tasks']) => Promise<T>): Promise<T>;
 }
 
 export type ToolHandler = (
@@ -56,7 +42,6 @@ export function getDefaultToolServices(): ToolServices {
       comments: new CommentService(db),
       smartViews: new SmartViewService(db),
       githubLinks: new TaskGitHubLinkService(db),
-      withTaskTransaction: (fn) => TaskService.transaction(db, (tasks) => fn(tasks)),
     };
   }
   return defaultServices;

@@ -21,7 +21,9 @@ import { Button } from './Button';
 
 export interface ConfirmDialogProps {
   open: boolean;
-  onOpenChange: (open: boolean) => void;
+  onOpenChange?: (open: boolean) => void;
+  /** Called when the dialog closes (cancel, dismiss, or after a successful confirm). */
+  onClose?: () => void;
   title: ReactNode;
   description?: ReactNode;
   /** Extra content between the description and the buttons (e.g. a "type the name" input). */
@@ -39,6 +41,7 @@ export interface ConfirmDialogProps {
 export function ConfirmDialog({
   open,
   onOpenChange,
+  onClose,
   title,
   description,
   children,
@@ -53,6 +56,10 @@ export function ConfirmDialog({
   const [error, setError] = useState<string | null>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const busy = pending || isLoading;
+  const changeOpen = (next: boolean) => {
+    onOpenChange?.(next);
+    if (!next) onClose?.();
+  };
 
   useEffect(() => {
     if (open) setError(null);
@@ -63,7 +70,7 @@ export function ConfirmDialog({
     setPending(true);
     try {
       await onConfirm();
-      onOpenChange(false);
+      changeOpen(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong');
     } finally {
@@ -75,7 +82,7 @@ export function ConfirmDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!busy) onOpenChange(next);
+        if (!busy) changeOpen(next);
       }}
       title={
         <span className="flex items-center gap-2">
@@ -96,7 +103,7 @@ export function ConfirmDialog({
             ref={cancelRef}
             variant="secondary"
             disabled={busy}
-            onClick={() => onOpenChange(false)}
+            onClick={() => changeOpen(false)}
           >
             {cancelLabel}
           </Button>

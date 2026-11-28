@@ -30,7 +30,8 @@ import type { JsonValue, Result } from '@flowtask/shared';
 import { BufferedEventSink, domainEvents, type DomainEventSink } from '../events/bus.js';
 import type { TaskFieldChange } from '../events/types.js';
 import type { DbExecutor, Tx } from './db.js';
-import { TaskError, toError } from './errors.js';
+import { attempt } from '../workspace/errors.js';
+import { TaskError } from './errors.js';
 import { placeTask, positionOrder } from './positions.js';
 import {
   hydrateTasks,
@@ -46,7 +47,9 @@ import {
   assertValidParent,
   loadMoveStates,
   loadProjectScope,
+  toStateSnapshot,
   type ProjectScope,
+  type StateSnapshot,
 } from './validation.js';
 import type {
   TaskWithRelations,
@@ -190,9 +193,9 @@ export function completedAtForCategory(category: string | null, current: Date | 
 export async function stateSnapshots(
   db: DbExecutor,
   stateIds: readonly (string | null)[]
-): Promise<Map<string, { id: string; name: string; category: string }>> {
+): Promise<Map<string, StateSnapshot>> {
   const ids = [...new Set(stateIds.filter((id): id is string => Boolean(id)))];
-  const map = new Map<string, { id: string; name: string; category: string }>();
+  const map = new Map<string, StateSnapshot>();
   if (ids.length === 0) return map;
   const rows = await db
     .select({ id: taskStates.id, name: taskStates.name, category: taskStates.category })
@@ -203,15 +206,15 @@ export async function stateSnapshots(
 }
 
 export function stateMetadata(
-  snapshots: Map<string, { id: string; name: string; category: string }>,
+  snapshots: Map<string, StateSnapshot>,
   fromId: string | null,
   toId: string | null
 ): JsonValue {
   const from = fromId ? snapshots.get(fromId) : undefined;
   const to = toId ? snapshots.get(toId) : undefined;
   return {
-    from: from ? { id: from.id, name: from.name, category: from.category } : null,
-    to: to ? { id: to.id, name: to.name, category: to.category } : null,
+    from: from ? toStateSnapshot(from) : null,
+    to: to ? toStateSnapshot(to) : null,
   };
 }
 
@@ -246,8 +249,6 @@ export async function lockTask(
   return row;
 }
 
-export type LockedTask = Awaited<ReturnType<typeof lockTask>>;
-
 /** Allocate the next sequence number for a project (row-locks the project until commit). */
 export async function allocateSequenceNumber(db: DbExecutor, projectId: string): Promise<number> {
   // GREATEST(...) self-heals a counter that was never backfilled.
@@ -265,11 +266,43 @@ export async function allocateSequenceNumber(db: DbExecutor, projectId: string):
   return Number(seq);
 }
 
-interface AssigneeLabelDiff {
+export interface AssigneeLabelDiff {
   addedAssigneeIds: string[];
   removedAssigneeIds: string[];
   addedLabelIds: string[];
   removedLabelIds: string[];
+}
+
+/** Assignees and labels to add to / remove from a task. */
+export interface AssigneeLabelChange {
+  addAssigneeIds?: string[];
+  removeAssigneeIds?: string[];
+  addLabelIds?: string[];
+  removeLabelIds?: string[];
+}
+
+export function emptyDiff(): AssigneeLabelDiff {
+  return { addedAssigneeIds: [], removedAssigneeIds: [], addedLabelIds: [], removedLabelIds: [] };
+}
+
+export function hasSetChanges(diff: AssigneeLabelDiff): boolean {
+  return (
+    diff.addedAssigneeIds.length +
+      diff.removedAssigneeIds.length +
+      diff.addedLabelIds.length +
+      diff.removedLabelIds.length >
+    0
+  );
+}
+
+/** Ids of `wanted` missing from `current`, and ids of `current` not in `wanted`. */
+function diffIds(
+  current: readonly string[],
+  wanted: readonly string[]
+): [added: string[], removed: string[]] {
+  const have = new Set(current);
+  const want = new Set(wanted);
+  return [[...want].filter((id) => !have.has(id)), [...have].filter((id) => !want.has(id))];
 }
 
 export class TaskService {
@@ -304,7 +337,7 @@ export class TaskService {
    * labels and the 'created' event.
    */
   async create(input: TaskCreateInput): Promise<Result<TaskDetail, Error>> {
-    try {
+    return attempt(async () => {
       const { taskId, project, rekeyed, stateId } = await this.db.transaction(async (tx) => {
         const project = await loadProjectScope(tx, input.projectId);
 
@@ -388,9 +421,7 @@ export class TaskService {
         if (rekeyed) this.emitRekeyed(project, stateId);
       }
       return result;
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -398,11 +429,9 @@ export class TaskService {
    * Soft-deleted tasks are excluded unless `includeDeleted` is set.
    */
   async getById(taskId: string, options: GetTaskOptions = {}): Promise<Result<TaskDetail, Error>> {
-    try {
+    return attempt(async () => {
       return ok(await this.loadDetail(this.db, taskId, options));
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   private async loadDetail(
@@ -464,7 +493,7 @@ export class TaskService {
    * event per changed field.
    */
   async update(taskId: string, input: TaskUpdateInput): Promise<Result<TaskDetail, Error>> {
-    try {
+    return attempt(async () => {
       const outcome = await this.db.transaction(async (tx) => {
         const current = await lockTask(tx, taskId);
         const project = await loadProjectScope(tx, current.projectId);
@@ -475,8 +504,6 @@ export class TaskService {
             ? await assertStateInProject(tx, project.id, input.stateId)
             : null;
         if (input.parentId) await assertValidParent(tx, project.id, input.parentId, taskId);
-        if (input.labelIds) await assertLabelsInProject(tx, project.id, input.labelIds);
-        if (input.assigneeIds) await assertAssigneesCanAccess(tx, project, input.assigneeIds);
 
         const set: Partial<typeof tasks.$inferInsert> = {};
         const changes: TaskFieldChange[] = [];
@@ -532,15 +559,10 @@ export class TaskService {
           rekeyed = placement.rekeyed;
         }
 
-        const diff = await this.replaceSets(tx, taskId, input.assigneeIds, input.labelIds);
+        const diff = await this.replaceSets(tx, project, taskId, input.assigneeIds, input.labelIds);
 
         const hasRowChange = Object.keys(set).length > 0;
-        const hasSetChange =
-          diff.addedAssigneeIds.length +
-            diff.removedAssigneeIds.length +
-            diff.addedLabelIds.length +
-            diff.removedLabelIds.length >
-          0;
+        const hasSetChange = hasSetChanges(diff);
         if (hasRowChange || hasSetChange) {
           await tx
             .update(tasks)
@@ -550,7 +572,7 @@ export class TaskService {
 
         const snapshots = stateChanged
           ? await stateSnapshots(tx, [current.stateId, input.stateId ?? null])
-          : new Map<string, { id: string; name: string; category: string }>();
+          : new Map<string, StateSnapshot>();
         const events: TaskEventInput[] = changes.map((change) =>
           change.field === 'stateId'
             ? {
@@ -605,80 +627,41 @@ export class TaskService {
         if (outcome.rekeyed) this.emitRekeyed(outcome.project, outcome.stateId);
       }
       return result;
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /** Replace assignee and/or label sets; returns what was added/removed. */
   private async replaceSets(
     tx: DbExecutor,
+    project: ProjectScope,
     taskId: string,
     assigneeIds: string[] | undefined,
     labelIds: string[] | undefined
   ): Promise<AssigneeLabelDiff> {
-    const diff: AssigneeLabelDiff = {
-      addedAssigneeIds: [],
-      removedAssigneeIds: [],
-      addedLabelIds: [],
-      removedLabelIds: [],
-    };
+    const change: AssigneeLabelChange = {};
     if (assigneeIds) {
-      const existing = new Set(
-        (
-          await tx
-            .select({ id: taskAssignees.userId })
-            .from(taskAssignees)
-            .where(eq(taskAssignees.taskId, taskId))
-        ).map((r) => r.id)
+      const current = await tx
+        .select({ id: taskAssignees.userId })
+        .from(taskAssignees)
+        .where(eq(taskAssignees.taskId, taskId));
+      [change.addAssigneeIds, change.removeAssigneeIds] = diffIds(
+        current.map((r) => r.id),
+        assigneeIds
       );
-      const wanted = new Set(assigneeIds);
-      diff.addedAssigneeIds = [...wanted].filter((id) => !existing.has(id));
-      diff.removedAssigneeIds = [...existing].filter((id) => !wanted.has(id));
-      if (diff.removedAssigneeIds.length) {
-        await tx
-          .delete(taskAssignees)
-          .where(
-            and(
-              eq(taskAssignees.taskId, taskId),
-              inArray(taskAssignees.userId, diff.removedAssigneeIds)
-            )
-          );
-      }
-      if (diff.addedAssigneeIds.length) {
-        await tx
-          .insert(taskAssignees)
-          .values(diff.addedAssigneeIds.map((userId) => ({ taskId, userId })))
-          .onConflictDoNothing();
-      }
     }
     if (labelIds) {
-      const existing = new Set(
-        (
-          await tx
-            .select({ id: taskLabels.labelId })
-            .from(taskLabels)
-            .where(eq(taskLabels.taskId, taskId))
-        ).map((r) => r.id)
+      const current = await tx
+        .select({ id: taskLabels.labelId })
+        .from(taskLabels)
+        .where(eq(taskLabels.taskId, taskId));
+      [change.addLabelIds, change.removeLabelIds] = diffIds(
+        current.map((r) => r.id),
+        labelIds
       );
-      const wanted = new Set(labelIds);
-      diff.addedLabelIds = [...wanted].filter((id) => !existing.has(id));
-      diff.removedLabelIds = [...existing].filter((id) => !wanted.has(id));
-      if (diff.removedLabelIds.length) {
-        await tx
-          .delete(taskLabels)
-          .where(
-            and(eq(taskLabels.taskId, taskId), inArray(taskLabels.labelId, diff.removedLabelIds))
-          );
-      }
-      if (diff.addedLabelIds.length) {
-        await tx
-          .insert(taskLabels)
-          .values(diff.addedLabelIds.map((labelId) => ({ taskId, labelId })))
-          .onConflictDoNothing();
-      }
     }
-    return diff;
+    // Only additions are validated: an assignee who has since lost project
+    // access may stay on the task until someone removes them.
+    return applySetChanges(tx, project, taskId, change);
   }
 
   private setChangeEvents(
@@ -746,7 +729,7 @@ export class TaskService {
     taskId: string,
     input: TaskMoveInput
   ): Promise<Result<{ task: TaskDetail; rekeyed: boolean }, Error>> {
-    try {
+    return attempt(async () => {
       const outcome = await this.db.transaction(async (tx) => {
         const current = await lockTask(tx, taskId);
         const project =
@@ -807,9 +790,7 @@ export class TaskService {
         if (outcome.rekeyed) this.emitRekeyed(outcome.project, input.stateId);
       }
       return result.ok ? ok({ task: result.value, rekeyed: outcome.rekeyed }) : result;
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -819,7 +800,7 @@ export class TaskService {
    * that item is already linked; a missing or trashed task is TASK_NOT_FOUND.
    */
   async linkExternal(input: ExternalLinkInput): Promise<Result<{ linked: boolean }, Error>> {
-    try {
+    return attempt<{ linked: boolean }>(async () => {
       const outcome = await this.db.transaction(async (tx) => {
         const current = await lockTask(tx, input.taskId);
         const [inserted] = await tx
@@ -876,16 +857,11 @@ export class TaskService {
               },
             },
           ],
-          addedAssigneeIds: [],
-          removedAssigneeIds: [],
-          addedLabelIds: [],
-          removedLabelIds: [],
+          ...emptyDiff(),
         });
       }
       return ok({ linked: true });
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /** Soft delete a task (idempotent: deleting a deleted task is a no-op). */
@@ -894,7 +870,7 @@ export class TaskService {
     deletedBy: string | null,
     options?: { mcpClientId?: string | null }
   ): Promise<Result<void, Error>> {
-    try {
+    return attempt(async () => {
       const outcome = await this.db.transaction(async (tx) => {
         const current = await lockTask(tx, taskId, { includeDeleted: true });
         if (current.deletedAt) return null;
@@ -917,9 +893,7 @@ export class TaskService {
         });
       }
       return ok(undefined);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /** Restore a soft-deleted task (a live task is returned unchanged). */
@@ -928,7 +902,7 @@ export class TaskService {
     restoredBy: string | null,
     options?: { mcpClientId?: string | null }
   ): Promise<Result<TaskDetail, Error>> {
-    try {
+    return attempt(async () => {
       const outcome = await this.db.transaction(async (tx) => {
         const current = await lockTask(tx, taskId, { includeDeleted: true });
         if (!current.deletedAt) return null;
@@ -953,9 +927,7 @@ export class TaskService {
         });
       }
       return result;
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -968,7 +940,7 @@ export class TaskService {
   async list(
     options: TaskListOptions = {}
   ): Promise<Result<{ tasks: TaskWithRelations[]; total: number }, Error>> {
-    try {
+    return attempt(async () => {
       const {
         filters = {},
         filterSql,
@@ -1061,9 +1033,7 @@ export class TaskService {
       const total = countResult ? Number(countResult[0]?.count ?? 0) : rows.length;
 
       return ok({ tasks: await hydrateTasks(this.db, rows), total });
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   private orderBy(
@@ -1176,25 +1146,15 @@ export class TaskService {
     taskId: string,
     actorId: string | null,
     mcpClientId: string | null | undefined,
-    change: {
-      addAssigneeIds?: string[];
-      removeAssigneeIds?: string[];
-      addLabelIds?: string[];
-      removeLabelIds?: string[];
-    }
+    change: AssigneeLabelChange
   ): Promise<Result<void, Error>> {
-    try {
+    return attempt(async () => {
       const outcome = await this.db.transaction(async (tx) => {
         const current = await lockTask(tx, taskId);
         const project = await loadProjectScope(tx, current.projectId);
         const diff = await applySetChanges(tx, project, taskId, change);
         await recordTaskEvents(tx, this.setChangeEvents(taskId, actorId, mcpClientId, diff));
-        const changed =
-          diff.addedAssigneeIds.length +
-            diff.removedAssigneeIds.length +
-            diff.addedLabelIds.length +
-            diff.removedLabelIds.length >
-          0;
+        const changed = hasSetChanges(diff);
         if (changed)
           await tx.update(tasks).set({ updatedAt: new Date() }).where(eq(tasks.id, taskId));
         return { project, diff, changed };
@@ -1214,9 +1174,7 @@ export class TaskService {
         }
       }
       return ok(undefined);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   private emitRekeyed(project: ProjectScope, stateId: string | null): void {
@@ -1233,21 +1191,23 @@ export async function applySetChanges(
   tx: DbExecutor,
   project: ProjectScope,
   taskId: string,
-  change: {
-    addAssigneeIds?: string[];
-    removeAssigneeIds?: string[];
-    addLabelIds?: string[];
-    removeLabelIds?: string[];
-  }
+  change: AssigneeLabelChange
 ): Promise<AssigneeLabelDiff> {
-  const diff: AssigneeLabelDiff = {
-    addedAssigneeIds: [],
-    removedAssigneeIds: [],
-    addedLabelIds: [],
-    removedLabelIds: [],
-  };
   if (change.addAssigneeIds?.length) {
     await assertAssigneesCanAccess(tx, project, change.addAssigneeIds);
+  }
+  if (change.addLabelIds?.length) await assertLabelsInProject(tx, project.id, change.addLabelIds);
+  return writeSetChanges(tx, taskId, change);
+}
+
+/** Write already-validated assignee/label changes; returns what actually changed. */
+async function writeSetChanges(
+  tx: DbExecutor,
+  taskId: string,
+  change: AssigneeLabelChange
+): Promise<AssigneeLabelDiff> {
+  const diff = emptyDiff();
+  if (change.addAssigneeIds?.length) {
     const inserted = await tx
       .insert(taskAssignees)
       .values([...new Set(change.addAssigneeIds)].map((userId) => ({ taskId, userId })))
@@ -1268,7 +1228,6 @@ export async function applySetChanges(
     diff.removedAssigneeIds = removed.map((r) => r.userId);
   }
   if (change.addLabelIds?.length) {
-    await assertLabelsInProject(tx, project.id, change.addLabelIds);
     const inserted = await tx
       .insert(taskLabels)
       .values([...new Set(change.addLabelIds)].map((labelId) => ({ taskId, labelId })))
@@ -1285,5 +1244,3 @@ export async function applySetChanges(
   }
   return diff;
 }
-
-export type { AssigneeLabelDiff };

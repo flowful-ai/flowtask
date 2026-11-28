@@ -115,12 +115,6 @@ const ROLE_PERMISSIONS: Record<WorkspaceRole, Set<WorkspacePermission>> = {
   ]),
 };
 
-const ALL_PERMISSIONS: ReadonlySet<string> = ROLE_PERMISSIONS.owner;
-
-export function isWorkspacePermission(value: string): value is WorkspacePermission {
-  return ALL_PERMISSIONS.has(value);
-}
-
 /**
  * Check if a role has a specific permission. Unknown roles have none.
  */

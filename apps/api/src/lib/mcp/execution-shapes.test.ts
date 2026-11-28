@@ -133,8 +133,8 @@ describe('list cursors', () => {
   });
 
   it('only returns nextCursor when more results exist', () => {
-    expect(nextCursorFor({ offset: 0, limit: 10 }, 25)).toBeDefined();
-    expect(nextCursorFor({ offset: 20, limit: 10 }, 25)).toBeUndefined();
+    expect(nextCursorFor({ offset: 0, limit: 10 }, 25).nextCursor).toBeString();
+    expect(nextCursorFor({ offset: 20, limit: 10 }, 25)).toEqual({});
   });
 
   it('rejects tampered cursors with a model-visible error', () => {

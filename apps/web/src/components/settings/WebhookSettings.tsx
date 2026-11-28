@@ -43,6 +43,9 @@ import {
   Spinner,
   toast,
 } from '../ui';
+import { canEditWorkspace } from '../../lib/account';
+import { toggleValue } from '../../lib/array';
+import { useCopyToClipboard } from '../../lib/useCopyToClipboard';
 
 const EVENT_LABELS: Record<OutgoingWebhookEvent, string> = {
   'task.created': 'Task created',
@@ -135,17 +138,12 @@ function WebhookFormDialog({
   };
 
   const toggleEvent = (event: OutgoingWebhookEvent) =>
-    setForm((f) => ({
-      ...f,
-      events: f.events.includes(event) ? f.events.filter((e) => e !== event) : [...f.events, event],
-    }));
+    setForm((f) => ({ ...f, events: toggleValue(f.events, event) }));
 
   return (
     <Dialog
       open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
+      onClose={onClose}
       title={isEdit ? 'Edit webhook' : 'Add webhook'}
       description="FlowTask POSTs a signed JSON payload to this URL when the selected events happen."
       size="lg"
@@ -222,22 +220,14 @@ function WebhookFormDialog({
 // ============ Secret dialog ============
 
 function SecretDialog({ secret, onClose }: { secret: string; onClose: () => void }) {
-  const [copied, setCopied] = useState(false);
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(secret);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      toast.error('Could not copy; select the secret and copy it manually');
-    }
-  };
+  const { isCopied, copy } = useCopyToClipboard({
+    errorMessage: 'Could not copy; select the secret and copy it manually',
+  });
+  const copied = isCopied();
   return (
     <Dialog
       open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
+      onClose={onClose}
       title="Copy your signing secret"
       description="Use it to verify the X-FlowTask-Signature header of each delivery."
       footer={<Button onClick={onClose}>I have saved it</Button>}
@@ -256,7 +246,7 @@ function SecretDialog({ secret, onClose }: { secret: string; onClose: () => void
         <IconButton
           label={copied ? 'Copied' : 'Copy secret'}
           icon={copied ? <Check className="text-green-600" /> : <Copy />}
-          onClick={() => void copy()}
+          onClick={() => void copy(secret)}
         />
       </div>
     </Dialog>
@@ -464,7 +454,7 @@ export function WebhookSettings() {
   const { workspace } = useCurrentWorkspace();
   const workspaceId = workspace?.id ?? '';
   const { data: role, isLoading: roleLoading } = useWorkspaceRole(workspace?.id);
-  const canManage = role === 'owner' || role === 'admin';
+  const canManage = canEditWorkspace(role);
   const {
     data: webhooks = [],
     isLoading,
@@ -582,9 +572,7 @@ export function WebhookSettings() {
 
       <ConfirmDialog
         open={dialog?.kind === 'delete'}
-        onOpenChange={(open) => {
-          if (!open) setDialog(null);
-        }}
+        onClose={() => setDialog(null)}
         title="Delete this webhook?"
         description={
           dialog?.kind === 'delete'
@@ -602,9 +590,7 @@ export function WebhookSettings() {
 
       <ConfirmDialog
         open={dialog?.kind === 'rotate'}
-        onOpenChange={(open) => {
-          if (!open) setDialog(null);
-        }}
+        onClose={() => setDialog(null)}
         title="Rotate the signing secret?"
         description="The current secret stops working immediately; update your receiver with the new one."
         confirmLabel="Rotate secret"

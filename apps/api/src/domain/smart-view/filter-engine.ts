@@ -368,6 +368,9 @@ const FIELD_MAP: Record<string, FieldMapping> = {
   label_id: { source: 'relation', relation: 'label' },
 };
 
+/** Field names a filter condition may use (the FIELD_MAP allow-list). */
+export const FILTER_FIELDS: readonly string[] = Object.keys(FIELD_MAP);
+
 /**
  * Coerce a resolved scalar to the column's kind. Returns undefined when the
  * value can't be compared with the column (e.g. "abc" against a uuid), so a
@@ -558,7 +561,7 @@ function buildCondition(
 }
 
 // Check if a condition is a filter group
-function isFilterGroup(condition: FilterCondition | FilterGroup): condition is FilterGroup {
+export function isFilterGroup(condition: FilterCondition | FilterGroup): condition is FilterGroup {
   return 'operator' in condition && 'conditions' in condition;
 }
 

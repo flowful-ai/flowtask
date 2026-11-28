@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { Plus, Filter } from 'lucide-react';
 import type { FilterGroup, FilterCondition } from '@flowtask/shared';
 import { useProjects, useWorkspace } from '../../../hooks/queries';
+import { stateCategoryLabel } from '../../../lib/state-category';
 import { Button, Panel } from '../../ui';
 import { FilterConditionRow } from './FilterConditionRow';
 import { FILTER_FIELDS, OPERATORS_BY_TYPE } from './constants';
@@ -35,13 +36,9 @@ export function FilterBuilder({ value, onChange, workspaceId }: FilterBuilderPro
       }
     }
 
-    // Convert categories to options with readable labels
     const stateCategories = Array.from(categoriesSet).map((cat) => ({
       value: cat,
-      label: cat
-        .split('_')
-        .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-        .join(' '),
+      label: stateCategoryLabel(cat),
     }));
 
     return {

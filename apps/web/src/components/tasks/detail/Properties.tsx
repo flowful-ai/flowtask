@@ -14,13 +14,8 @@ import { DueDateOptions } from '../DueDatePicker';
 import { GitHubLinkSection } from '../GitHubLinkSection';
 import { PriorityIcon } from '../../board/PriorityIcon';
 import { TaskSearchPopover } from './TaskSearchPopover';
-import {
-  PRIORITY_OPTIONS,
-  priorityLabel,
-  type DetailState,
-  type OpenTaskHandler,
-  type TaskDetail,
-} from './types';
+import { PRIORITY_OPTIONS, hasPriority, priorityLabel } from '../../../lib/priority';
+import type { DetailState, OpenTaskHandler, TaskDetail } from './types';
 
 export interface PropertiesProps {
   task: TaskDetail;
@@ -202,9 +197,7 @@ export function Properties({
           value={
             <>
               <PriorityIcon priority={task.priority} />
-              {task.priority && task.priority !== 'none'
-                ? priorityLabel(task.priority)
-                : muted('No priority')}
+              {hasPriority(task.priority) ? priorityLabel(task.priority) : muted('No priority')}
             </>
           }
           editorLabel="Change priority"

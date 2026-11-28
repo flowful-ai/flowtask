@@ -3,14 +3,14 @@ import { eq, and, isNull, desc, sql } from 'drizzle-orm';
 import type { Database } from '../../db/index.js';
 import { comments, projects, tasks, users, taskEvents } from '../../db/index.js';
 import type { Result } from '@flowtask/shared';
-import { ok, err } from '@flowtask/shared';
+import { formatTaskKey, ok, err } from '@flowtask/shared';
 import type {
   CommentWithUser,
   CommentCreateInput,
   CommentUpdateInput,
   CommentListOptions,
 } from './types.js';
-import { DomainError, toError } from '../workspace/errors.js';
+import { DomainError, attempt, toError } from '../workspace/errors.js';
 import { isUuid } from '../workspace/authorization.js';
 import type { DbExecutor } from '../task/db.js';
 
@@ -48,7 +48,7 @@ export class CommentService {
     return {
       workspaceId: row.workspaceId,
       projectId: row.projectId,
-      taskKey: `${row.identifier}-${row.sequenceNumber}`,
+      taskKey: formatTaskKey(row.identifier, row.sequenceNumber),
       taskTitle: row.title,
       taskCreatedBy: row.createdBy,
       taskDeleted: row.deletedAt !== null,
@@ -158,7 +158,7 @@ export class CommentService {
    * Get a comment by ID with user info.
    */
   async getById(commentId: string): Promise<Result<CommentWithUser, Error>> {
-    try {
+    return attempt(async () => {
       if (!isUuid(commentId)) {
         return err(new DomainError('NOT_FOUND', 'Comment not found'));
       }
@@ -167,9 +167,7 @@ export class CommentService {
         return err(new DomainError('NOT_FOUND', 'Comment not found'));
       }
       return ok(comment);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   private async loadComment(db: DbExecutor, commentId: string): Promise<CommentWithUser | null> {
@@ -195,7 +193,7 @@ export class CommentService {
     commentId: string,
     input: CommentUpdateInput
   ): Promise<Result<CommentWithUser, Error>> {
-    try {
+    return attempt(async () => {
       // First verify the comment exists and get it
       const currentResult = await this.getById(commentId);
       if (!currentResult.ok) {
@@ -224,9 +222,7 @@ export class CommentService {
       const full = await this.getById(commentId);
       if (full.ok) await this.emitUpdated(full.value, input.updatedBy);
       return full;
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -238,7 +234,7 @@ export class CommentService {
     deletedBy: string,
     options: { canModerate?: boolean } = {}
   ): Promise<Result<void, Error>> {
-    try {
+    return attempt(async () => {
       // First verify the comment exists
       const currentResult = await this.getById(commentId);
       if (!currentResult.ok) {
@@ -257,9 +253,7 @@ export class CommentService {
 
       await this.emitDeleted(commentId, current.taskId, deletedBy);
       return ok(undefined);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -268,7 +262,7 @@ export class CommentService {
   async list(
     options: CommentListOptions
   ): Promise<Result<{ comments: CommentWithUser[]; total: number }, Error>> {
-    try {
+    return attempt(async () => {
       const { taskId, includeDeleted = false, page = 1, limit = 50 } = options;
 
       // Build where conditions
@@ -307,25 +301,21 @@ export class CommentService {
       }));
 
       return ok({ comments: commentsWithUsers, total });
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
    * Get comment count for a task.
    */
   async getCount(taskId: string): Promise<Result<number, Error>> {
-    try {
+    return attempt(async () => {
       const [result] = await this.db
         .select({ count: sql<number>`COUNT(*)::int` })
         .from(comments)
         .where(and(eq(comments.taskId, taskId), isNull(comments.deletedAt)));
 
       return ok(result?.count ?? 0);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -334,7 +324,7 @@ export class CommentService {
   async findByExternalId(
     externalCommentId: string
   ): Promise<Result<CommentWithUser | null, Error>> {
-    try {
+    return attempt(async () => {
       const [result] = await this.db
         .select({
           comment: comments,
@@ -352,9 +342,7 @@ export class CommentService {
         ...result.comment,
         user: result.user,
       });
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -364,7 +352,7 @@ export class CommentService {
     externalCommentId: string,
     content: string
   ): Promise<Result<CommentWithUser | null, Error>> {
-    try {
+    return attempt(async () => {
       const [updated] = await this.db
         .update(comments)
         .set({
@@ -381,16 +369,14 @@ export class CommentService {
       const full = await this.getById(updated.id);
       if (full.ok) await this.emitUpdated(full.value, null, 'github');
       return full;
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
    * Soft-delete a comment by its external ID (bypasses author check for synced comments).
    */
   async deleteExternal(externalCommentId: string): Promise<Result<void, Error>> {
-    try {
+    return attempt(async () => {
       const deleted = await this.db
         .update(comments)
         .set({ deletedAt: new Date() })
@@ -399,8 +385,6 @@ export class CommentService {
 
       for (const row of deleted) await this.emitDeleted(row.id, row.taskId, null, 'github');
       return ok(undefined);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 }

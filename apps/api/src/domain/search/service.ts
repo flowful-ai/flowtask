@@ -6,15 +6,8 @@ import { escapeLike } from '@flowtask/shared';
 import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { Database } from '../../db/index.js';
 import { projects, taskStates, tasks } from '../../db/index.js';
-import {
-  formatTaskKey,
-  ok,
-  err,
-  parseTaskKey,
-  type Result,
-  type SearchResult,
-} from '@flowtask/shared';
-import { toError } from '../task/errors.js';
+import { formatTaskKey, ok, parseTaskKey, type Result, type SearchResult } from '@flowtask/shared';
+import { attempt } from '../workspace/errors.js';
 import {
   buildPrefixTsQuery,
   buildTaskKeyCondition,
@@ -32,7 +25,7 @@ export class SearchService {
   constructor(private db: Database) {}
 
   async search(input: SearchInput): Promise<Result<SearchResult, Error>> {
-    try {
+    return attempt(async () => {
       const q = input.q.trim();
       const limit = Math.max(1, Math.min(50, input.limit ?? 10));
       if (!q || input.projectIds.length === 0) return ok({ tasks: [], projects: [] });
@@ -119,8 +112,6 @@ export class SearchService {
         })),
         projects: projectRows,
       });
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 }

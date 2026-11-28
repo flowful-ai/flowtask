@@ -30,8 +30,6 @@ const ClientRegistrationSchema = z.object({
   policy_uri: z.string().optional(),
 });
 
-export type McpOAuthClientRegistrationInput = z.infer<typeof ClientRegistrationSchema>;
-
 export interface McpOAuthClientRegistration {
   client_id: string;
   client_id_issued_at: number;

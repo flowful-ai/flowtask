@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT } from '../../domain/index.js';
 import { ToolExecutionError } from './errors.js';
+import type { JsonRecord } from './json-schema-zod.js';
+import { optionalInteger, optionalString } from './tool-args.js';
 
 /**
  * Opaque list cursors. They encode the offset and page size, so a follow-up
@@ -41,12 +43,14 @@ export function decodeCursor(cursor: string): PageWindow {
   return { offset: parsed.data.o, limit: parsed.data.l };
 }
 
-export function resolvePageWindow(input: { limit?: number; cursor?: string }): PageWindow {
-  if (input.cursor) {
-    return decodeCursor(input.cursor);
+/** The page a list tool reads, from its `limit` and `cursor` arguments. */
+export function resolvePageWindow(args: JsonRecord): PageWindow {
+  const cursor = optionalString(args, 'cursor');
+  if (cursor) {
+    return decodeCursor(cursor);
   }
-  const limit = Math.min(Math.max(input.limit ?? DEFAULT_LIST_LIMIT, 1), MAX_LIST_LIMIT);
-  return { offset: 0, limit };
+  const limit = optionalInteger(args, 'limit') ?? DEFAULT_LIST_LIMIT;
+  return { offset: 0, limit: Math.min(Math.max(limit, 1), MAX_LIST_LIMIT) };
 }
 
 /** 1-based page number for services paginating by page; offsets are always multiples of limit. */
@@ -54,7 +58,10 @@ export function pageNumber(window: PageWindow): number {
   return Math.floor(window.offset / window.limit) + 1;
 }
 
-export function nextCursorFor(window: PageWindow, total: number): string | undefined {
+/** `{ nextCursor }` when another page follows, else `{}`; spread it into the list result. */
+export function nextCursorFor(window: PageWindow, total: number): { nextCursor?: string } {
   const nextOffset = window.offset + window.limit;
-  return nextOffset < total ? encodeCursor({ offset: nextOffset, limit: window.limit }) : undefined;
+  return nextOffset < total
+    ? { nextCursor: encodeCursor({ offset: nextOffset, limit: window.limit }) }
+    : {};
 }

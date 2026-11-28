@@ -1,5 +1,10 @@
 /** Projects, task states, labels and project access. */
-import type { ProjectAccess, TaskStateCategory } from '@flowtask/shared';
+import type {
+  CreateProject,
+  ProjectAccess,
+  TaskStateCategory,
+  UpdateProject,
+} from '@flowtask/shared';
 import { http, qs } from './http';
 import type {
   LabelDto,
@@ -10,20 +15,8 @@ import type {
   TaskStateDto,
 } from './types';
 
-export interface CreateProjectInput {
-  workspaceId: string;
-  name: string;
-  identifier: string;
-  description?: string;
-  icon?: string;
-}
-
-export interface UpdateProjectInput {
-  name?: string;
-  description?: string;
-  icon?: string;
-  isArchived?: boolean;
-}
+export type CreateProjectInput = CreateProject & { workspaceId: string };
+export type UpdateProjectInput = UpdateProject;
 
 export const projectsApi = {
   list: (workspaceId: string, options: { includeArchived?: boolean } = {}): Promise<ProjectDto[]> =>

@@ -1,16 +1,7 @@
 import clsx from 'clsx';
-import { PRIORITY_LABELS } from './filters';
+import { hasPriority, priorityLabel } from '../../lib/priority';
 
 const BAR_COUNT: Record<string, number> = { low: 1, medium: 2, high: 3 };
-
-function isLabelledPriority(value: string): value is keyof typeof PRIORITY_LABELS {
-  return value in PRIORITY_LABELS;
-}
-
-export function priorityLabel(priority: string | null | undefined): string | null {
-  if (!priority || priority === 'none' || !isLabelledPriority(priority)) return null;
-  return PRIORITY_LABELS[priority];
-}
 
 /**
  * Priority as a shape (mockup section 1): 1–3 filled bars, or a red "!" tile
@@ -23,9 +14,8 @@ export function PriorityIcon({
   priority: string | null | undefined;
   className?: string;
 }) {
-  const label = priorityLabel(priority);
-  if (!label) return null;
-  const sr = <span className="sr-only">Priority: {label}</span>;
+  if (!hasPriority(priority)) return null;
+  const sr = <span className="sr-only">Priority: {priorityLabel(priority)}</span>;
   if (priority === 'urgent') {
     return (
       <>
@@ -46,7 +36,7 @@ export function PriorityIcon({
       </>
     );
   }
-  const filled = BAR_COUNT[priority ?? ''] ?? 0;
+  const filled = BAR_COUNT[priority] ?? 0;
   const bars = [
     { x: 1, y: 10, h: 5 },
     { x: 6.5, y: 6, h: 9 },

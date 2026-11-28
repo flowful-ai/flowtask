@@ -10,7 +10,6 @@ import { notifications, projects, tasks, users, type Notification } from '../../
 import {
   formatTaskKey,
   ok,
-  err,
   toJsonObject,
   type JsonObject,
   type NotificationFilter,
@@ -19,7 +18,7 @@ import {
   type Result,
 } from '@flowtask/shared';
 import { filterUsersWithProjectAccess } from '../task/access.js';
-import { toError } from '../task/errors.js';
+import { attempt } from '../workspace/errors.js';
 
 export interface NotificationInput {
   userIds: readonly string[];
@@ -155,7 +154,7 @@ export class NotificationService {
     userId: string,
     query: { workspaceId: string; filter?: NotificationFilter; cursor?: string; limit?: number }
   ): Promise<Result<{ items: NotificationItem[]; nextCursor: string | null }, Error>> {
-    try {
+    return attempt(async () => {
       const limit = Math.max(1, Math.min(100, query.limit ?? 30));
       const conditions: SQL[] = [
         eq(notifications.userId, userId),
@@ -230,14 +229,12 @@ export class NotificationService {
           ? encodeKeysetCursor({ ts: last.cursorTs, id: last.n.id })
           : null;
       return ok({ items, nextCursor });
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /** Unread, unarchived, not-snoozed notifications in a workspace. */
   async unreadCount(userId: string, workspaceId: string): Promise<Result<number, Error>> {
-    try {
+    return attempt(async () => {
       const [row] = await this.db
         .select({ count: sql<number>`count(*)::int` })
         .from(notifications)
@@ -249,9 +246,7 @@ export class NotificationService {
           )
         );
       return ok(Number(row?.count ?? 0));
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   private async updateOwn(
@@ -259,16 +254,14 @@ export class NotificationService {
     notificationId: string,
     set: Partial<typeof notifications.$inferInsert>
   ): Promise<Result<NotificationRecord | null, Error>> {
-    try {
+    return attempt(async () => {
       const [row] = await this.db
         .update(notifications)
         .set(set)
         .where(and(eq(notifications.id, notificationId), eq(notifications.userId, userId)))
         .returning();
       return ok(row ?? null);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   markRead(userId: string, notificationId: string) {
@@ -284,16 +277,14 @@ export class NotificationService {
     userId: string,
     notificationId: string
   ): Promise<Result<NotificationRecord | null, Error>> {
-    try {
+    return attempt(async () => {
       const [row] = await this.db
         .update(notifications)
         .set({ archivedAt: new Date(), readAt: sql`coalesce(${notifications.readAt}, now())` })
         .where(and(eq(notifications.id, notificationId), eq(notifications.userId, userId)))
         .returning();
       return ok(row ?? null);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   unarchive(userId: string, notificationId: string) {
@@ -306,7 +297,7 @@ export class NotificationService {
   }
 
   async markAllRead(userId: string, workspaceId: string): Promise<Result<number, Error>> {
-    try {
+    return attempt(async () => {
       const rows = await this.db
         .update(notifications)
         .set({ readAt: new Date() })
@@ -319,9 +310,7 @@ export class NotificationService {
         )
         .returning({ id: notifications.id });
       return ok(rows.length);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 }
 

@@ -15,8 +15,10 @@ import { createPaginationQuerySchema } from '@flowtask/shared';
 import {
   executeSmartViewTaskList,
   isFilterGroupValue,
-  smartViewUsesCurrentUserTemplate,
   SMART_VIEW_MAX_LIMIT,
+} from '../domain/smart-view/task-list.js';
+import {
+  smartViewUsesCurrentUserTemplate,
   UNSUPPORTED_PUBLIC_FILTER_CODE,
   UNSUPPORTED_PUBLIC_FILTER_MESSAGE,
   readTimezoneHeader,

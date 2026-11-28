@@ -15,22 +15,17 @@ import {
   extractMentionedUserIds,
   newlyMentionedUserIds,
   stripMentions,
+  truncate,
   type JsonObject,
 } from '@flowtask/shared';
 import { domainEvents, type DomainEventBus } from '../events/bus.js';
 import type { TaskWithRelations } from '../task/types.js';
+import { toStateSnapshot } from '../task/validation.js';
 import { NotificationService, type NotificationInput } from './service.js';
 
 function excerpt(text: string | null | undefined, max = 160): string | null {
   if (!text) return null;
-  const plain = stripMentions(text).replace(/\s+/g, ' ').trim();
-  return plain.length > max ? `${plain.slice(0, max - 1)}…` : plain;
-}
-
-function stateRef(task: TaskWithRelations): JsonObject | null {
-  return task.state
-    ? { id: task.state.id, name: task.state.name, category: task.state.category }
-    : null;
+  return truncate(stripMentions(text).replace(/\s+/g, ' ').trim(), max);
 }
 
 async function loadStateRef(db: Database, stateId: string | null): Promise<JsonObject | null> {
@@ -80,7 +75,10 @@ export function registerNotificationSubscribers(
         ...base(ctxOf(task, workspaceId), actorId),
         userIds: recipients,
         type: 'status_changed',
-        data: { fromState: await loadStateRef(db, fromStateId), toState: stateRef(task) },
+        data: {
+          fromState: await loadStateRef(db, fromStateId),
+          toState: task.state ? toStateSnapshot(task.state) : null,
+        },
       },
     ]);
   };

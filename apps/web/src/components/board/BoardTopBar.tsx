@@ -26,15 +26,14 @@ import {
 import {
   DUE_LABELS,
   EMPTY_FILTERS,
-  PRIORITY_LABELS,
-  PRIORITY_VALUES,
   clearDimension,
   describeFilters,
-  toggleValue,
   type BoardFilters,
   type DueFilter,
 } from './filters';
 import { PriorityIcon } from './PriorityIcon';
+import { toggleValue } from '../../lib/array';
+import { PRIORITY_OPTIONS } from '../../lib/priority';
 
 export interface FilterOption {
   id: string;
@@ -167,7 +166,7 @@ export function BoardTopBar({
           <DropdownMenuSub>
             <DropdownMenuSubTrigger>Priority</DropdownMenuSubTrigger>
             <DropdownMenuSubContent>
-              {PRIORITY_VALUES.map((priority) => (
+              {PRIORITY_OPTIONS.map(({ value: priority, label }) => (
                 <DropdownMenuCheckboxItem
                   key={priority}
                   checked={filters.priorities.includes(priority)}
@@ -180,7 +179,7 @@ export function BoardTopBar({
                     <span className="flex w-3.5 justify-center">
                       <PriorityIcon priority={priority} />
                     </span>
-                    {PRIORITY_LABELS[priority]}
+                    {label}
                   </span>
                 </DropdownMenuCheckboxItem>
               ))}

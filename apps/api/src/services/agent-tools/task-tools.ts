@@ -1,17 +1,22 @@
 import type { TaskFilters, TaskRelationView, TaskWithRelations } from '../../domain/index.js';
-import type { Result, TaskRelationType } from '@flowtask/shared';
+import {
+  TaskPrioritySchema,
+  TaskRelationTypeSchema,
+  type Result,
+  type TaskPriority,
+} from '@flowtask/shared';
 import { ToolExecutionError, fromDomainError, toToolErrorPayload } from '../../lib/mcp/errors.js';
 import type { ToolContext } from '../../lib/mcp/tool-context.js';
 import type { JsonRecord } from '../../lib/mcp/json-schema-zod.js';
 import {
   nullableString,
   optionalBoolean,
-  optionalPriority,
+  optionalEnum,
   optionalRecordArray,
   optionalString,
   optionalStringArray,
-  optionalInteger,
   parseDueDate,
+  requiredEnum,
   requiredString,
   resolveMcpWriteReturnMode,
   resolveUpdateTaskGitHubPrArgs,
@@ -63,7 +68,7 @@ async function resolveAssigneeIds(ctx: ToolContext, refs: string[]): Promise<str
 interface CreateFields {
   title: string;
   description?: string;
-  priority?: ReturnType<typeof optionalPriority>;
+  priority?: TaskPriority;
   stateId?: string;
   parentId?: string;
   dueDate?: Date;
@@ -87,7 +92,7 @@ async function readCreateFields(
   return {
     title: requiredString(item, 'title'),
     description: optionalString(item, 'description'),
-    priority: optionalPriority(item),
+    priority: optionalEnum(item, 'priority', TaskPrioritySchema.options),
     stateId: optionalString(item, 'stateId'),
     // TaskService.create checks the parent is a live task of the same project.
     parentId: parentRef ? await resolveTaskId(ctx, parentRef) : undefined,
@@ -147,110 +152,73 @@ const bulkCreateTasks: ToolHandler = async (args, ctx, services) => {
 
 // ---------- update ----------
 
-async function syncLabels(
-  task: TaskWithRelations,
-  labelIds: string[],
-  ctx: ToolContext,
-  services: ToolServices
-) {
-  const current = new Set(task.labels.map((label) => label.id));
-  const next = new Set(labelIds);
-  for (const labelId of next) {
-    if (!current.has(labelId)) unwrap(await services.tasks.addLabel(task.id, labelId, ctx.userId));
-  }
-  for (const labelId of current) {
-    if (!next.has(labelId)) unwrap(await services.tasks.removeLabel(task.id, labelId, ctx.userId));
-  }
-}
-
-async function syncAssignees(
+/**
+ * Resolves the new assignee set. Adding or removing anyone other than the
+ * caller needs task:assign (members may still (un)assign themselves).
+ */
+async function resolveNextAssigneeIds(
   task: TaskWithRelations,
   refs: string[],
-  ctx: ToolContext,
-  services: ToolServices
-) {
+  ctx: ToolContext
+): Promise<string[]> {
   const nextIds = new Set<string>();
   for (const ref of refs) {
     nextIds.add((await ctx.resolveUser(ref)).id);
   }
   const currentIds = new Set(task.assignees.map((user) => user.id));
-  const toAdd = [...nextIds].filter((id) => !currentIds.has(id));
-  const toRemove = [...currentIds].filter((id) => !nextIds.has(id));
-  if ([...toAdd, ...toRemove].some((id) => id !== ctx.userId)) {
+  const changed = [
+    ...[...nextIds].filter((id) => !currentIds.has(id)),
+    ...[...currentIds].filter((id) => !nextIds.has(id)),
+  ];
+  if (changed.some((id) => id !== ctx.userId)) {
     ctx.assertPermission('task:assign');
   }
-  const options = { mcpClientId: ctx.mcpClientId };
-  for (const id of toAdd)
-    unwrap(await services.tasks.addAssignee(task.id, id, ctx.userId, options));
-  for (const id of toRemove)
-    unwrap(await services.tasks.removeAssignee(task.id, id, ctx.userId, options));
+  return [...nextIds];
 }
 
 /**
- * Applies one update (scalar fields, labels, assignees) atomically; shared by
- * update_task and bulk_update_tasks.
+ * Applies one update (fields, labels, assignees) in a single TaskService.update
+ * transaction; shared by update_task and bulk_update_tasks.
  */
 async function applyTaskUpdate(
   item: JsonRecord,
   ctx: ToolContext,
-  outer: ToolServices
-): Promise<{ before: TaskWithRelations; after: TaskWithRelations }> {
-  const task = await ctx.requireTask(requiredString(item, 'taskId'));
-  return outer.withTaskTransaction((tasks) =>
-    applyTaskUpdateIn(task, item, ctx, { ...outer, tasks })
-  );
-}
-
-async function applyTaskUpdateIn(
-  task: TaskWithRelations,
-  item: JsonRecord,
-  ctx: ToolContext,
   services: ToolServices
-): Promise<{ before: TaskWithRelations; after: TaskWithRelations }> {
+): Promise<TaskWithRelations> {
+  const task = await ctx.requireTask(requiredString(item, 'taskId'));
   const rawDueDate = nullableString(item, 'dueDate');
   const parentRef = nullableString(item, 'parentId');
-  const scalar = {
-    title: optionalString(item, 'title'),
-    description: optionalString(item, 'description'),
-    priority: optionalPriority(item),
-    stateId: optionalString(item, 'stateId'),
-    // null detaches; TaskService.update rejects other projects and cycles.
-    parentId:
-      parentRef === undefined || parentRef === null
-        ? parentRef
-        : await resolveTaskId(ctx, parentRef),
-    dueDate:
-      rawDueDate === undefined ? undefined : rawDueDate === null ? null : parseDueDate(rawDueDate),
-  };
-  const hasScalarChange = Object.values(scalar).some((value) => value !== undefined);
-
-  if (hasScalarChange) {
-    unwrap(
-      await services.tasks.update(task.id, {
-        ...scalar,
-        updatedBy: ctx.userId,
-        mcpClientId: ctx.mcpClientId,
-      })
-    );
-  }
-
-  const labelIds = optionalStringArray(item, 'labelIds');
-  if (labelIds) {
-    await syncLabels(task, labelIds, ctx, services);
-  }
-
   const assigneeRefs = optionalStringArray(item, 'assigneeIds');
-  if (assigneeRefs) {
-    await syncAssignees(task, assigneeRefs, ctx, services);
-  }
-
-  return { before: task, after: await reloadTask(services, task.id) };
+  return unwrap(
+    await services.tasks.update(task.id, {
+      title: optionalString(item, 'title'),
+      description: optionalString(item, 'description'),
+      priority: optionalEnum(item, 'priority', TaskPrioritySchema.options),
+      stateId: optionalString(item, 'stateId'),
+      // null detaches; TaskService.update rejects other projects and cycles.
+      parentId:
+        parentRef === undefined || parentRef === null
+          ? parentRef
+          : await resolveTaskId(ctx, parentRef),
+      dueDate:
+        rawDueDate === undefined
+          ? undefined
+          : rawDueDate === null
+            ? null
+            : parseDueDate(rawDueDate),
+      // Both replace the current set; TaskService.update checks they belong to the project.
+      labelIds: optionalStringArray(item, 'labelIds'),
+      assigneeIds: assigneeRefs ? await resolveNextAssigneeIds(task, assigneeRefs, ctx) : undefined,
+      updatedBy: ctx.userId,
+      mcpClientId: ctx.mcpClientId,
+    })
+  );
 }
 
 const updateTask: ToolHandler = async (args, ctx, services) => {
   const prLink = resolveUpdateTaskGitHubPrArgs(args);
   const mode = resolveMcpWriteReturnMode(args);
-  let { after } = await applyTaskUpdate(args, ctx, services);
+  let after = await applyTaskUpdate(args, ctx, services);
 
   if (prLink) {
     try {
@@ -284,7 +252,7 @@ const bulkUpdateTasks: ToolHandler = async (args, ctx, services) => {
   for (const item of updates) {
     const taskRef = optionalString(item, 'taskId') ?? '';
     try {
-      const { after } = await applyTaskUpdate(item, ctx, services);
+      const after = await applyTaskUpdate(item, ctx, services);
       results.push({ taskId: taskRef, ok: true, id: after.id });
       updated += 1;
     } catch (error) {
@@ -375,16 +343,14 @@ const moveTask: ToolHandler = async (args, ctx, services) => {
 const assignTask: ToolHandler = async (args, ctx, services) => {
   const task = await ctx.requireTask(requiredString(args, 'taskId'));
   const member = await ctx.resolveUser(requiredString(args, 'userId'));
-  const action = requiredString(args, 'action');
+  const action = requiredEnum(args, 'action', ['assign', 'unassign']);
   const mode = resolveMcpWriteReturnMode(args);
   const options = { mcpClientId: ctx.mcpClientId };
 
   if (action === 'assign') {
     unwrap(await services.tasks.addAssignee(task.id, member.id, ctx.userId, options));
-  } else if (action === 'unassign') {
-    unwrap(await services.tasks.removeAssignee(task.id, member.id, ctx.userId, options));
   } else {
-    throw new ToolExecutionError('action must be assign or unassign', 'VALIDATION_ERROR');
+    unwrap(await services.tasks.removeAssignee(task.id, member.id, ctx.userId, options));
   }
 
   const updated = await reloadTask(services, task.id);
@@ -408,10 +374,7 @@ async function listScopedTasks(
   extra: Pick<TaskFilters, 'search'>
 ): Promise<ToolOutput> {
   const projection = resolveTaskProjectionArgs(args);
-  const window = resolvePageWindow({
-    limit: optionalInteger(args, 'limit'),
-    cursor: optionalString(args, 'cursor'),
-  });
+  const window = resolvePageWindow(args);
   // Never omit projectIds: without it TaskService.list spans every workspace.
   const projectIds = await scopedProjectIds(args, ctx);
   if (projectIds.length === 0) {
@@ -431,7 +394,7 @@ async function listScopedTasks(
       filters: {
         projectIds,
         stateId: optionalString(args, 'stateId'),
-        priority: optionalPriority(args),
+        priority: optionalEnum(args, 'priority', TaskPrioritySchema.options),
         assigneeId: assigneeRef ? (await ctx.resolveUser(assigneeRef)).id : undefined,
         search: optionalString(args, 'search'),
         labelId: optionalString(args, 'labelId'),
@@ -445,12 +408,10 @@ async function listScopedTasks(
     })
   );
 
-  return projectTaskList(
-    result.tasks,
-    result.total,
-    projection,
-    nextCursorFor(window, result.total)
-  );
+  return {
+    ...projectTaskList(result.tasks, result.total, projection),
+    ...nextCursorFor(window, result.total),
+  };
 }
 
 const queryTasks: ToolHandler = (args, ctx, services) => listScopedTasks(args, ctx, services, {});
@@ -481,46 +442,17 @@ const getTask: ToolHandler = async (args, ctx, services) => {
 
 // ---------- relations ----------
 
-const RELATION_TYPES: readonly TaskRelationType[] = ['blocks', 'relates', 'duplicates'];
-type RelationDirection = TaskRelationView['direction'];
-const RELATION_DIRECTIONS: readonly RelationDirection[] = ['outgoing', 'incoming'];
-
-function optionalRelationType(args: JsonRecord): TaskRelationType | undefined {
-  const value = optionalString(args, 'type');
-  if (value === undefined) return undefined;
-  const match = RELATION_TYPES.find((type) => type === value);
-  if (!match) {
-    throw new ToolExecutionError(
-      `type must be one of ${RELATION_TYPES.join(', ')}`,
-      'VALIDATION_ERROR'
-    );
-  }
-  return match;
-}
-
-function optionalDirection(args: JsonRecord): RelationDirection | undefined {
-  const value = optionalString(args, 'direction');
-  if (value === undefined) return undefined;
-  const match = RELATION_DIRECTIONS.find((direction) => direction === value);
-  if (!match) {
-    throw new ToolExecutionError('direction must be outgoing or incoming', 'VALIDATION_ERROR');
-  }
-  return match;
-}
+const RELATION_DIRECTIONS: readonly TaskRelationView['direction'][] = ['outgoing', 'incoming'];
 
 const linkTasks: ToolHandler = async (args, ctx, services) => {
   const task = await ctx.requireTask(requiredString(args, 'taskId'));
   const related = await ctx.requireTask(requiredString(args, 'relatedTaskId'));
-  const type = optionalRelationType(args);
-  if (!type) {
-    throw new ToolExecutionError('type is required', 'VALIDATION_ERROR');
-  }
   const relation = unwrap(
     await services.relations.add({
       taskId: task.id,
       relatedTaskId: related.id,
-      type,
-      direction: optionalDirection(args),
+      type: requiredEnum(args, 'type', TaskRelationTypeSchema.options),
+      direction: optionalEnum(args, 'direction', RELATION_DIRECTIONS),
       createdBy: ctx.userId,
       mcpClientId: ctx.mcpClientId,
     })
@@ -547,7 +479,7 @@ async function findRelation(
     return relation;
   }
 
-  const type = optionalRelationType(args);
+  const type = optionalEnum(args, 'type', TaskRelationTypeSchema.options);
   if (!relatedRef || !type) {
     throw new ToolExecutionError(
       'Provide relationId, or relatedTaskId and type',
@@ -555,7 +487,7 @@ async function findRelation(
     );
   }
   const relatedId = await resolveTaskId(ctx, relatedRef);
-  const direction = optionalDirection(args);
+  const direction = optionalEnum(args, 'direction', RELATION_DIRECTIONS);
   const matches = relations.filter(
     (candidate) =>
       candidate.task.id === relatedId &&

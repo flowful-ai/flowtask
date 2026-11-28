@@ -10,14 +10,15 @@ import {
   MoveTaskSchema,
   LinkTaskGitHubPrSchema,
   TaskPrioritySchema,
+  type Result,
 } from '@flowtask/shared';
 import {
   TaskGitHubLinkError,
   TaskGitHubLinkService,
 } from '../services/task-github-link-service.js';
 import { GitHubRepoRefSchema, LinkTaskGitHubIssueSchema } from '@flowtask/shared';
-import { VALID_TASK_SORT_BY, VALID_TASK_SORT_ORDER } from './smart-view-query-utils.js';
-import { getAuthz, requireProject, requireTask } from '../lib/authorize.js';
+import { VALID_TASK_SORT_BY, VALID_TASK_SORT_ORDER } from '../domain/smart-view/task-list.js';
+import { requireProject, requireTask } from '../lib/authorize.js';
 import {
   badRequest,
   forbidden,
@@ -26,6 +27,7 @@ import {
   toAppError,
   validationHook,
   AppError,
+  type ResultFallback,
 } from '../lib/responses.js';
 
 // Validates and coerces task-list query params. Keeps invalid values out of the
@@ -66,6 +68,15 @@ const TASK_VALIDATION_ERRORS: RouteErrorOverrides = {
     message: 'Assignees must be members with access to this project',
   },
 };
+const ADD_ASSIGNEE_ERRORS: RouteErrorOverrides = {
+  INVALID_ASSIGNEE: {
+    code: 'INVALID_ASSIGNEE',
+    message: 'Assignee must be a member with access to this project',
+  },
+};
+const ADD_LABEL_ERRORS: RouteErrorOverrides = {
+  INVALID_LABEL: { code: 'INVALID_LABEL', message: 'Invalid label for this project' },
+};
 const MOVE_VALIDATION_ERRORS: RouteErrorOverrides = {
   INVALID_STATE: {
     code: 'CROSS_PROJECT_MOVE',
@@ -73,29 +84,27 @@ const MOVE_VALIDATION_ERRORS: RouteErrorOverrides = {
   },
 };
 
-function withRouteMessages(error: AppError, overrides: RouteErrorOverrides): AppError {
+/** `fromResult`, answering the service's validation errors with the route's wording. */
+function fromTaskResult<T>(
+  result: Result<T, Error>,
+  fallback: ResultFallback,
+  overrides: RouteErrorOverrides = TASK_VALIDATION_ERRORS
+): T {
+  if (result.ok) return result.value;
+  const error = toAppError(result.error, fallback);
   const override = overrides[error.code];
-  return override ? badRequest(override.message, override.code) : error;
+  throw override ? badRequest(override.message, override.code) : error;
 }
 
 // List tasks
 tasks.get('/', async (c) => {
   const { project } = await requireProject(c, c.req.query('projectId'), 'task:read');
 
-  // Map present-but-empty params ("?sortBy=") to undefined so the schema
-  // defaults apply instead of failing the enum/number validation.
-  const parsedQuery = TaskListQuerySchema.safeParse({
-    priority: c.req.query('priority') || undefined,
-    stateId: c.req.query('stateId') || undefined,
-    assigneeId: c.req.query('assigneeId') || undefined,
-    labelId: c.req.query('labelId') || undefined,
-    parentId: c.req.query('parentId') || undefined,
-    search: c.req.query('search') || undefined,
-    sortBy: c.req.query('sortBy') || undefined,
-    sortOrder: c.req.query('sortOrder') || undefined,
-    page: c.req.query('page') || undefined,
-    limit: c.req.query('limit') || undefined,
-  });
+  // Drop present-but-empty params ("?sortBy=") so the schema defaults apply
+  // instead of failing the enum/number validation. Unknown keys are stripped.
+  const parsedQuery = TaskListQuerySchema.safeParse(
+    Object.fromEntries(Object.entries(c.req.query()).filter(([, value]) => value !== ''))
+  );
   if (!parsedQuery.success) {
     throw badRequest('Invalid query parameters', 'INVALID_QUERY');
   }
@@ -168,28 +177,18 @@ tasks.post(
     }
 
     // TaskService.create validates the state, labels and assignees.
-    const result = await taskService.create({
-      ...data,
-      createdBy: user.id,
+    const created = fromTaskResult(await taskService.create({ ...data, createdBy: user.id }), {
+      status: 400,
+      code: 'CREATE_FAILED',
+      message: 'Failed to create task',
     });
-
-    if (!result.ok) {
-      throw withRouteMessages(
-        toAppError(result.error, {
-          status: 400,
-          code: 'CREATE_FAILED',
-          message: 'Failed to create task',
-        }),
-        TASK_VALIDATION_ERRORS
-      );
-    }
 
     // Optionally create a linked GitHub issue in the background (retried; the
     // board updates over SSE once the link exists).
     const githubQueued = Boolean(data.createOnGitHub && data.githubRepo);
     if (data.createOnGitHub && data.githubRepo) {
       taskGitHubLinkService.scheduleIssueCreation({
-        taskId: result.value.id,
+        taskId: created.id,
         projectId: data.projectId,
         owner: data.githubRepo.owner,
         repo: data.githubRepo.repo,
@@ -199,7 +198,7 @@ tasks.post(
     return c.json(
       {
         success: true,
-        data: result.value,
+        data: created,
         github: githubQueued ? { queued: true } : null,
       },
       201
@@ -225,19 +224,12 @@ tasks.patch('/:taskId', zValidator('json', UpdateTaskSchema, validationHook), as
   const data = c.req.valid('json');
 
   // TaskService.update validates the state, parent, labels and assignees.
-  const result = await taskService.update(task.id, { ...data, updatedBy: user.id });
-  if (!result.ok) {
-    throw withRouteMessages(
-      toAppError(result.error, {
-        status: 400,
-        code: 'UPDATE_FAILED',
-        message: 'Failed to update task',
-      }),
-      TASK_VALIDATION_ERRORS
-    );
-  }
+  const updated = fromTaskResult(
+    await taskService.update(task.id, { ...data, updatedBy: user.id }),
+    { status: 400, code: 'UPDATE_FAILED', message: 'Failed to update task' }
+  );
 
-  return c.json({ success: true, data: result.value });
+  return c.json({ success: true, data: updated });
 });
 
 // Move task (change state and/or position)
@@ -246,23 +238,13 @@ tasks.post('/:taskId/move', zValidator('json', MoveTaskSchema, validationHook), 
   const data = c.req.valid('json');
 
   // TaskService.move rejects a state from another project (no cross-project moves).
-  const result = await taskService.moveDetailed(task.id, { ...data, movedBy: user.id, project });
-  if (!result.ok) {
-    throw withRouteMessages(
-      toAppError(result.error, {
-        status: 400,
-        code: 'MOVE_FAILED',
-        message: 'Failed to move task',
-      }),
-      MOVE_VALIDATION_ERRORS
-    );
-  }
+  const moved = fromTaskResult(
+    await taskService.moveDetailed(task.id, { ...data, movedBy: user.id, project }),
+    { status: 400, code: 'MOVE_FAILED', message: 'Failed to move task' },
+    MOVE_VALIDATION_ERRORS
+  );
   // meta.rekeyed: other tasks of the column got new keys; refetch the list.
-  return c.json({
-    success: true,
-    data: result.value.task,
-    meta: { rekeyed: result.value.rekeyed },
-  });
+  return c.json({ success: true, data: moved.task, meta: { rekeyed: moved.rekeyed } });
 });
 
 // Delete task (soft delete)
@@ -300,20 +282,16 @@ tasks.post(
   '/:taskId/assignees',
   zValidator('json', z.object({ userId: z.string().uuid() }), validationHook),
   async (c) => {
-    const { task, project, user } = await requireTask(c, c.req.param('taskId'), 'task:assign');
+    const { task, user } = await requireTask(c, c.req.param('taskId'), 'task:assign');
     const { userId } = c.req.valid('json');
 
-    // Only workspace members who can see the project may be assigned; this also
-    // stops responses from embedding a foreign user's profile.
-    if (!(await getAuthz().userCanAccessProject(project, userId))) {
-      throw badRequest('Assignee must be a member with access to this project', 'INVALID_ASSIGNEE');
-    }
-
-    fromResult(await taskService.addAssignee(task.id, userId, user.id), {
-      status: 400,
-      code: 'ASSIGN_FAILED',
-      message: 'Failed to assign task',
-    });
+    // TaskService.addAssignee only accepts workspace members who can see the
+    // project; this also stops responses from embedding a foreign user's profile.
+    fromTaskResult(
+      await taskService.addAssignee(task.id, userId, user.id),
+      { status: 400, code: 'ASSIGN_FAILED', message: 'Failed to assign task' },
+      ADD_ASSIGNEE_ERRORS
+    );
 
     return c.json({ success: true, data: null });
   }
@@ -346,15 +324,12 @@ tasks.post(
     const { task, user } = await requireTask(c, c.req.param('taskId'), 'task:update');
     const { labelId } = c.req.valid('json');
 
-    if (!(await getAuthz().labelsBelongToProject([labelId], task.projectId))) {
-      throw badRequest('Invalid label for this project', 'INVALID_LABEL');
-    }
-
-    fromResult(await taskService.addLabel(task.id, labelId, user.id), {
-      status: 400,
-      code: 'LABEL_FAILED',
-      message: 'Failed to add label',
-    });
+    // TaskService.addLabel rejects a label from another project.
+    fromTaskResult(
+      await taskService.addLabel(task.id, labelId, user.id),
+      { status: 400, code: 'LABEL_FAILED', message: 'Failed to add label' },
+      ADD_LABEL_ERRORS
+    );
 
     return c.json({ success: true, data: null });
   }

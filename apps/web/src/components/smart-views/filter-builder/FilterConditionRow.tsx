@@ -12,54 +12,22 @@ import {
   operatorRequiresValue,
   getOperatorLabel,
 } from './constants';
-import { FilterValueInput, type FilterValue } from './FilterValueInput';
+import { FilterValueInput, type FilterValue, type FilterValueSources } from './FilterValueInput';
 
 const isFilterOperator = (value: string): value is FilterOperator =>
   FilterOperatorSchema.safeParse(value).success;
 
-interface WorkspaceMember {
-  userId: string;
-  user: {
-    id: string;
-    name: string | null;
-    email: string;
-  };
-}
-
-interface Label {
-  id: string;
-  name: string;
-  color: string | null;
-}
-
-interface StateCategory {
-  value: string;
-  label: string;
-}
-
-interface Project {
-  id: string;
-  name: string;
-}
-
-interface FilterConditionRowProps {
+interface FilterConditionRowProps extends FilterValueSources {
   condition: FilterCondition;
   onChange: (condition: FilterCondition) => void;
   onRemove: () => void;
-  workspaceMembers: WorkspaceMember[];
-  labels: Label[];
-  stateCategories: StateCategory[];
-  projects: Project[];
 }
 
 export function FilterConditionRow({
   condition,
   onChange,
   onRemove,
-  workspaceMembers,
-  labels,
-  stateCategories,
-  projects,
+  ...sources
 }: FilterConditionRowProps) {
   const fieldDef = FILTER_FIELDS[condition.field];
   const fieldType = fieldDef?.type || 'text';
@@ -148,10 +116,7 @@ export function FilterConditionRow({
             operator={condition.op}
             value={condition.value}
             onChange={handleValueChange}
-            workspaceMembers={workspaceMembers}
-            labels={labels}
-            stateCategories={stateCategories}
-            projects={projects}
+            {...sources}
           />
         </div>
       )}

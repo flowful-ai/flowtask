@@ -8,9 +8,8 @@ import {
 import type { ProjectAccess, TaskStateCategory } from '@flowtask/shared';
 import { queryKeys } from '../../api/queryKeys';
 import { projectsApi, type CreateProjectInput, type UpdateProjectInput } from '../../api/projects';
-import type { LabelDto, ProjectDetailDto, ProjectDto, TaskStateDto } from '../../api/types';
+import type { ProjectDetailDto, ProjectDto } from '../../api/types';
 import { useWorkspaceStore } from '../../stores/workspace';
-import { useCurrentWorkspace } from './workspaces';
 
 /** Projects of a workspace (filtered by the project ACL), with states, labels and taskCount. */
 export function useProjects(workspaceId: string | null | undefined) {
@@ -19,12 +18,6 @@ export function useProjects(workspaceId: string | null | undefined) {
     queryFn: () => projectsApi.list(workspaceId ?? ''),
     enabled: Boolean(workspaceId),
   });
-}
-
-/** Projects of the current workspace. */
-export function useCurrentProjects() {
-  const { workspaceId } = useCurrentWorkspace();
-  return useProjects(workspaceId);
 }
 
 /** One project with its task states and labels. Seeded from the list cache when available. */
@@ -54,29 +47,6 @@ function findProjectInLists(
     if (found) return found;
   }
   return undefined;
-}
-
-const sortStates = (states: TaskStateDto[]): TaskStateDto[] =>
-  [...states].sort((a, b) => (a.position < b.position ? -1 : a.position > b.position ? 1 : 0));
-
-/** Task states (board columns) of a project, in position order. Shares the project query. */
-export function useProjectStates(projectId: string | null | undefined) {
-  return useQuery({
-    queryKey: queryKeys.projects.detail(projectId ?? ''),
-    queryFn: () => projectsApi.get(projectId ?? ''),
-    enabled: Boolean(projectId),
-    select: (project: ProjectDetailDto) => sortStates(project.taskStates),
-  });
-}
-
-/** Labels of a project. Shares the project query. */
-export function useProjectLabels(projectId: string | null | undefined) {
-  return useQuery({
-    queryKey: queryKeys.projects.detail(projectId ?? ''),
-    queryFn: () => projectsApi.get(projectId ?? ''),
-    enabled: Boolean(projectId),
-    select: (project: ProjectDetailDto): LabelDto[] => project.labels,
-  });
 }
 
 /** Several projects at once (smart views spanning projects). */

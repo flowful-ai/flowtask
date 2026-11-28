@@ -1,10 +1,5 @@
 import type { SmartView, PublicShare, SmartViewShare } from '../../db/index.js';
-import type {
-  CreateSmartView,
-  UpdateSmartView,
-  CreatePublicShare,
-  FilterGroup,
-} from '@flowtask/shared';
+import type { CreateSmartView, UpdateSmartView, CreatePublicShare } from '@flowtask/shared';
 
 export interface SmartViewWithRelations extends SmartView {
   shares: SmartViewShare[];
@@ -53,12 +48,6 @@ export interface FilterContext {
   endOfWeek: Date;
   startOfMonth: Date;
   endOfMonth: Date;
-}
-
-// Resolved filter (with template variables replaced)
-export interface ResolvedFilter {
-  filters: FilterGroup;
-  context: FilterContext;
 }
 
 // Access policy and safe DTO helpers, re-exported for '../index.js'.

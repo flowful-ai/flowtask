@@ -1,7 +1,12 @@
 import type { Context, Env } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { HTTPException } from 'hono/http-exception';
-import { isDomainError, isTaskError, type DomainErrorCode } from '../domain/index.js';
+import {
+  OutgoingWebhookError,
+  TaskError,
+  isDomainError,
+  type DomainErrorCode,
+} from '../domain/index.js';
 import type { Result } from '@flowtask/shared';
 
 /**
@@ -33,8 +38,6 @@ export const forbidden = (message = 'Not authorized', code = 'FORBIDDEN'): AppEr
   new AppError(403, code, message);
 export const notFound = (what = 'Resource'): AppError =>
   new AppError(404, 'NOT_FOUND', `${what} not found`);
-export const conflict = (message: string, code = 'CONFLICT'): AppError =>
-  new AppError(409, code, message);
 export const tooManyRequests = (message = 'Too many requests'): AppError =>
   new AppError(429, 'RATE_LIMITED', message);
 
@@ -51,17 +54,24 @@ export interface ResultFallback {
   message: string;
 }
 
+/** Service errors that carry their own HTTP status, stable code and a safe message. */
+type StatusError = TaskError | OutgoingWebhookError;
+
+function isStatusError(error: Error): error is StatusError {
+  return error instanceof TaskError || error instanceof OutgoingWebhookError;
+}
+
 /**
- * Convert a service error into an AppError. Domain errors keep their message;
- * anything else (typically a database error, which may embed SQL) is logged
- * server-side and replaced with the generic fallback message.
+ * Convert a service error into an AppError. Domain and service errors keep
+ * their message; anything else (typically a database error, which may embed
+ * SQL) is logged server-side and replaced with the generic fallback message.
  */
 export function toAppError(error: Error, fallback: ResultFallback): AppError {
   if (isAppError(error)) return error;
   if (isDomainError(error)) {
     return new AppError(DOMAIN_STATUS[error.code], error.code, error.message);
   }
-  if (isTaskError(error)) {
+  if (isStatusError(error)) {
     return new AppError(error.status, error.code, error.message);
   }
   console.error(`[${fallback.code}]`, error);

@@ -267,8 +267,6 @@ export function createServices(tasks: TaskWithRelations[] = createTasks()): {
         return ok(undefined);
       },
       removeAssignee: async () => ok(undefined),
-      addLabel: async () => ok(undefined),
-      removeLabel: async () => ok(undefined),
     },
     relations: {
       list: async (taskId) => ok(viewsOf(taskId)),
@@ -311,9 +309,6 @@ export function createServices(tasks: TaskWithRelations[] = createTasks()): {
       linkPr: async () => {
         throw new Error('not supported in this fake');
       },
-    },
-    withTaskTransaction(fn) {
-      return fn(this.tasks);
     },
   };
 

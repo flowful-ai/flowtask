@@ -100,14 +100,6 @@ export const DATE_TEMPLATES = [
 
 export const USER_TEMPLATES = [{ value: '{{current_user}}', label: 'Current user (me)' }];
 
-export const PRIORITY_OPTIONS = [
-  { value: 'urgent', label: 'Urgent', color: '#dc2626' },
-  { value: 'high', label: 'High', color: '#ea580c' },
-  { value: 'medium', label: 'Medium', color: '#ca8a04' },
-  { value: 'low', label: 'Low', color: '#16a34a' },
-  { value: 'none', label: 'None', color: '#6b7280' },
-];
-
 // Get all field categories for grouped display
 export function getFieldsByCategory(): Record<
   string,

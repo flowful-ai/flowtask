@@ -3,7 +3,7 @@ import type { Database } from '../../db/index.js';
 import { agents, workspaceApiKeys } from '../../db/index.js';
 import type { Result, AgentTool, ApiKeyProvider } from '@flowtask/shared';
 import { ok, err } from '@flowtask/shared';
-import { toError } from '../workspace/errors.js';
+import { attempt } from '../workspace/errors.js';
 import type {
   AgentWithRelations,
   AgentCreateInput,
@@ -31,7 +31,7 @@ export class AgentService {
    * Create a new agent.
    */
   async create(input: AgentCreateInput): Promise<Result<AgentWithRelations, Error>> {
-    try {
+    return attempt(async () => {
       const [agent] = await this.db
         .insert(agents)
         .values({
@@ -51,16 +51,14 @@ export class AgentService {
       }
 
       return this.getById(agent.id);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
    * Get an agent by ID with computed fields.
    */
   async getById(agentId: string): Promise<Result<AgentWithRelations, Error>> {
-    try {
+    return attempt(async () => {
       const [agent] = await this.db.select().from(agents).where(eq(agents.id, agentId));
 
       if (!agent) {
@@ -96,9 +94,7 @@ export class AgentService {
         isRateLimited: agent.currentDayTokens >= agent.tokensPerDay,
         remainingTokensToday: Math.max(0, agent.tokensPerDay - agent.currentDayTokens),
       });
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -108,7 +104,7 @@ export class AgentService {
     agentId: string,
     input: AgentUpdateInput
   ): Promise<Result<AgentWithRelations, Error>> {
-    try {
+    return attempt(async () => {
       const updateData: Record<string, unknown> = {};
 
       if (input.name !== undefined) updateData.name = input.name;
@@ -133,28 +129,24 @@ export class AgentService {
       }
 
       return this.getById(agentId);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
    * Delete an agent.
    */
   async delete(agentId: string): Promise<Result<void, Error>> {
-    try {
+    return attempt(async () => {
       await this.db.delete(agents).where(eq(agents.id, agentId));
       return ok(undefined);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
    * List agents with filtering.
    */
   async list(options: AgentListOptions = {}): Promise<Result<AgentWithRelations[], Error>> {
-    try {
+    return attempt(async () => {
       const { filters = {}, sortBy = 'name', sortOrder = 'asc' } = options;
 
       // Build where conditions
@@ -197,9 +189,7 @@ export class AgentService {
       }));
 
       return ok(result);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -208,7 +198,7 @@ export class AgentService {
    * Returns the usage for the current day after the increment.
    */
   async recordTokenUsage(agentId: string, tokensUsed: number): Promise<Result<number, Error>> {
-    try {
+    return attempt(async () => {
       const amount = Math.max(0, Math.trunc(tokensUsed));
       const now = new Date();
       const dayStart = startOfUtcDay(now);
@@ -230,9 +220,7 @@ export class AgentService {
         return err(new Error('Agent not found'));
       }
       return ok(updated.currentDayTokens);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -251,7 +239,7 @@ export class AgentService {
   async storeApiKey(
     input: ApiKeyCreateInput
   ): Promise<Result<typeof workspaceApiKeys.$inferSelect, Error>> {
-    try {
+    return attempt(async () => {
       const encryptedKey = await encryptApiKey(input.apiKey);
 
       const [apiKey] = await this.db
@@ -272,16 +260,14 @@ export class AgentService {
       }
 
       return ok(apiKey);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
    * Get the decrypted API key for a workspace.
    */
   async getApiKey(workspaceId: string, provider: ApiKeyProvider): Promise<Result<string, Error>> {
-    try {
+    return attempt(async () => {
       const [apiKey] = await this.db
         .select()
         .from(workspaceApiKeys)
@@ -304,9 +290,7 @@ export class AgentService {
 
       const decrypted = await decryptApiKey(apiKey.encryptedKey);
       return ok(decrypted);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /**
@@ -327,7 +311,7 @@ export class AgentService {
    * Delete a workspace API key.
    */
   async deleteApiKey(workspaceId: string, provider: ApiKeyProvider): Promise<Result<void, Error>> {
-    try {
+    return attempt(async () => {
       await this.db
         .delete(workspaceApiKeys)
         .where(
@@ -338,9 +322,7 @@ export class AgentService {
         );
 
       return ok(undefined);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   async listApiKeyProviders(workspaceId: string): Promise<Set<ApiKeyProvider>> {

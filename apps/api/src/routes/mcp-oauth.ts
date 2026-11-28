@@ -1,10 +1,11 @@
 import { Hono, type Context } from 'hono';
 import { getAuth } from '../auth/index.js';
-import { AGENT_TOOLS } from '../domain/index.js';
+import { AGENT_TOOLS, toError } from '../domain/index.js';
 import {
   McpOAuthService,
   McpScope,
   OAuthError,
+  type OAuthTokenResponse,
   encodeQuery,
   getAllMcpToolNames,
   normalizeScopes,
@@ -48,19 +49,23 @@ function readBodyArray(body: ParsedBody, key: string): string[] {
   return typeof raw === 'string' ? [raw] : [];
 }
 
-function oauthErrorBody(error: OAuthError) {
-  return {
-    error: error.oauthError,
-    error_description: error.message,
-  };
+function oauthErrorBody(error: string, description: string) {
+  return { error, error_description: description };
 }
 
 function oauthJsonError(c: Context, error: OAuthError): Response {
-  return c.json(oauthErrorBody(error), error.statusCode);
+  return c.json(oauthErrorBody(error.oauthError, error.message), error.statusCode);
 }
 
 function rateLimitedJson(c: Context): Response {
-  return c.json({ error: 'slow_down', error_description: 'Too many requests, retry later' }, 429);
+  return c.json(oauthErrorBody('slow_down', 'Too many requests, retry later'), 429);
+}
+
+/** Token responses carry credentials, so they must never be cached. */
+function tokenJson(c: Context, tokenResponse: OAuthTokenResponse): Response {
+  c.header('Cache-Control', 'no-store');
+  c.header('Pragma', 'no-cache');
+  return c.json(tokenResponse);
 }
 
 function buildAuthorizeErrorRedirect(
@@ -79,10 +84,31 @@ function buildAuthorizeErrorRedirect(
 }
 
 /**
+ * Authorize failure: send the error back to the client's redirect URI once it
+ * has been validated, otherwise show an error page.
+ */
+function authorizeFailure(
+  c: Context,
+  trustedRedirectUri: string | null,
+  state: string | undefined,
+  error: Error
+): Response {
+  if (!trustedRedirectUri) return renderAuthorizeErrorPage(c, error);
+  return c.redirect(
+    buildAuthorizeErrorRedirect(trustedRedirectUri, {
+      error: error instanceof OAuthError ? error.oauthError : 'server_error',
+      errorDescription: error instanceof OAuthError ? error.message : 'Authorization failed',
+      state,
+    }),
+    302
+  );
+}
+
+/**
  * Error page shown when the redirect URI could not be validated. Redirecting
  * to an unverified URI would turn the authorize endpoint into an open redirect.
  */
-function renderAuthorizeErrorPage(c: Context, error: unknown): Response {
+function renderAuthorizeErrorPage(c: Context, error: Error): Response {
   const description =
     error instanceof OAuthError
       ? error.message
@@ -300,10 +326,7 @@ mcpOAuth.post('/oauth/register', ipRateLimit('register', rateLimitedJson), async
   try {
     payload = await c.req.json();
   } catch {
-    return c.json(
-      { error: 'invalid_client_metadata', error_description: 'Request body must be JSON' },
-      400
-    );
+    return c.json(oauthErrorBody('invalid_client_metadata', 'Request body must be JSON'), 400);
   }
 
   try {
@@ -317,7 +340,7 @@ mcpOAuth.post('/oauth/register', ipRateLimit('register', rateLimitedJson), async
       'MCP OAuth client registration failed',
       error instanceof Error ? error.message : error
     );
-    return c.json({ error: 'server_error', error_description: 'Unable to register client' }, 500);
+    return c.json(oauthErrorBody('server_error', 'Unable to register client'), 500);
   }
 });
 
@@ -397,17 +420,7 @@ mcpOAuth.get('/oauth/authorize', async (c) => {
       })
     );
   } catch (error) {
-    if (trustedRedirectUri) {
-      return c.redirect(
-        buildAuthorizeErrorRedirect(trustedRedirectUri, {
-          error: error instanceof OAuthError ? error.oauthError : 'server_error',
-          errorDescription: error instanceof OAuthError ? error.message : 'Authorization failed',
-          state,
-        }),
-        302
-      );
-    }
-    return renderAuthorizeErrorPage(c, error);
+    return authorizeFailure(c, trustedRedirectUri, state, toError(error));
   }
 });
 
@@ -514,17 +527,7 @@ mcpOAuth.post('/oauth/authorize', async (c) => {
 
     return c.redirect(successRedirect.toString(), 302);
   } catch (error) {
-    if (trustedRedirectUri) {
-      return c.redirect(
-        buildAuthorizeErrorRedirect(trustedRedirectUri, {
-          error: error instanceof OAuthError ? error.oauthError : 'server_error',
-          errorDescription: error instanceof OAuthError ? error.message : 'Authorization failed',
-          state,
-        }),
-        302
-      );
-    }
-    return renderAuthorizeErrorPage(c, error);
+    return authorizeFailure(c, trustedRedirectUri, state, toError(error));
   }
 });
 
@@ -562,10 +565,7 @@ mcpOAuth.post('/oauth/token', ipRateLimit('token', rateLimitedJson), async (c) =
         resource,
         baseUrl,
       });
-
-      c.header('Cache-Control', 'no-store');
-      c.header('Pragma', 'no-cache');
-      return c.json(tokenResponse);
+      return tokenJson(c, tokenResponse);
     }
 
     if (grantType === 'refresh_token') {
@@ -584,10 +584,7 @@ mcpOAuth.post('/oauth/token', ipRateLimit('token', rateLimitedJson), async (c) =
         resource,
         baseUrl,
       });
-
-      c.header('Cache-Control', 'no-store');
-      c.header('Pragma', 'no-cache');
-      return c.json(tokenResponse);
+      return tokenJson(c, tokenResponse);
     }
 
     throw new OAuthError('unsupported_grant_type', 'Unsupported grant_type');
@@ -605,7 +602,7 @@ mcpOAuth.post('/oauth/token', ipRateLimit('token', rateLimitedJson), async (c) =
       ...tokenRequestContext,
       error: error instanceof Error ? error.message : 'Unknown error',
     });
-    return c.json({ error: 'server_error', error_description: 'Token exchange failed' }, 500);
+    return c.json(oauthErrorBody('server_error', 'Token exchange failed'), 500);
   }
 });
 
@@ -617,7 +614,7 @@ mcpOAuth.post('/oauth/revoke', ipRateLimit('token', rateLimitedJson), async (c) 
   const tokenTypeHint = readBodyValue(body, 'token_type_hint') || undefined;
 
   if (!token) {
-    return c.json({ error: 'invalid_request', error_description: 'token is required' }, 400);
+    return c.json(oauthErrorBody('invalid_request', 'token is required'), 400);
   }
 
   await oauthService.revokeToken({

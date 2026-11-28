@@ -15,8 +15,6 @@ const ROLE_RANK: Record<WorkspaceRole, number> = {
   owner: 3,
 };
 
-export const WORKSPACE_ROLES: readonly WorkspaceRole[] = ['owner', 'admin', 'member'];
-
 export function isWorkspaceRole(value: unknown): value is WorkspaceRole {
   return value === 'owner' || value === 'admin' || value === 'member';
 }
@@ -24,10 +22,6 @@ export function isWorkspaceRole(value: unknown): value is WorkspaceRole {
 /** Owners and admins: they see every project and administer the workspace. */
 export function isAdminRole(role: WorkspaceRole): boolean {
   return role === 'owner' || role === 'admin';
-}
-
-export function roleRank(role: WorkspaceRole): number {
-  return ROLE_RANK[role];
 }
 
 export function isRoleAtOrBelow(role: WorkspaceRole, ceiling: WorkspaceRole): boolean {

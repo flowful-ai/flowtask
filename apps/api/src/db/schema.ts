@@ -972,106 +972,29 @@ export const rateLimitCounters = pgTable(
 
 // Type exports for use in application code
 export type User = typeof users.$inferSelect;
-export type NewUser = typeof users.$inferInsert;
-
 export type Workspace = typeof workspaces.$inferSelect;
-export type NewWorkspace = typeof workspaces.$inferInsert;
-
 export type WorkspaceMember = typeof workspaceMembers.$inferSelect;
-export type NewWorkspaceMember = typeof workspaceMembers.$inferInsert;
-
 export type WorkspaceInvitation = typeof workspaceInvitations.$inferSelect;
-export type NewWorkspaceInvitation = typeof workspaceInvitations.$inferInsert;
-
 export type Project = typeof projects.$inferSelect;
-export type NewProject = typeof projects.$inferInsert;
-
 export type ProjectIntegration = typeof projectIntegrations.$inferSelect;
-export type NewProjectIntegration = typeof projectIntegrations.$inferInsert;
-
 export type TaskState = typeof taskStates.$inferSelect;
-export type NewTaskState = typeof taskStates.$inferInsert;
-
 export type Task = typeof tasks.$inferSelect;
-export type NewTask = typeof tasks.$inferInsert;
-
-export type TaskAssignee = typeof taskAssignees.$inferSelect;
-export type NewTaskAssignee = typeof taskAssignees.$inferInsert;
-
 export type Label = typeof labels.$inferSelect;
-export type NewLabel = typeof labels.$inferInsert;
-
-export type TaskLabel = typeof taskLabels.$inferSelect;
-export type NewTaskLabel = typeof taskLabels.$inferInsert;
-
-export type ExternalLink = typeof externalLinks.$inferSelect;
-export type NewExternalLink = typeof externalLinks.$inferInsert;
-
-export type TaskEvent = typeof taskEvents.$inferSelect;
-export type NewTaskEvent = typeof taskEvents.$inferInsert;
-
 export type Comment = typeof comments.$inferSelect;
-export type NewComment = typeof comments.$inferInsert;
-
 export type SmartView = typeof smartViews.$inferSelect;
-export type NewSmartView = typeof smartViews.$inferInsert;
-
 export type SmartViewShare = typeof smartViewShares.$inferSelect;
-export type NewSmartViewShare = typeof smartViewShares.$inferInsert;
 
 export type PublicShare = typeof publicShares.$inferSelect;
 export type NewPublicShare = typeof publicShares.$inferInsert;
 
 export type Agent = typeof agents.$inferSelect;
-export type NewAgent = typeof agents.$inferInsert;
-
-export type WorkspaceApiKey = typeof workspaceApiKeys.$inferSelect;
-export type NewWorkspaceApiKey = typeof workspaceApiKeys.$inferInsert;
-
-export type Session = typeof sessions.$inferSelect;
-export type NewSession = typeof sessions.$inferInsert;
-
-export type VerificationToken = typeof verificationTokens.$inferSelect;
-export type NewVerificationToken = typeof verificationTokens.$inferInsert;
-
-export type Account = typeof accounts.$inferSelect;
-export type NewAccount = typeof accounts.$inferInsert;
 
 export type McpOAuthClient = typeof mcpOAuthClients.$inferSelect;
 export type NewMcpOAuthClient = typeof mcpOAuthClients.$inferInsert;
-
-export type McpOAuthConsent = typeof mcpOAuthConsents.$inferSelect;
 export type NewMcpOAuthConsent = typeof mcpOAuthConsents.$inferInsert;
-
-export type McpOAuthAuthorizationCode = typeof mcpOAuthAuthorizationCodes.$inferSelect;
 export type NewMcpOAuthAuthorizationCode = typeof mcpOAuthAuthorizationCodes.$inferInsert;
 
-export type McpOAuthAccessToken = typeof mcpOAuthAccessTokens.$inferSelect;
-export type NewMcpOAuthAccessToken = typeof mcpOAuthAccessTokens.$inferInsert;
-
-export type McpOAuthRefreshToken = typeof mcpOAuthRefreshTokens.$inferSelect;
-export type NewMcpOAuthRefreshToken = typeof mcpOAuthRefreshTokens.$inferInsert;
-
-export type GitHubInstallation = typeof githubInstallations.$inferSelect;
-export type NewGitHubInstallation = typeof githubInstallations.$inferInsert;
-
-export type ProjectMember = typeof projectMembers.$inferSelect;
-export type NewProjectMember = typeof projectMembers.$inferInsert;
-
-export type TaskRelation = typeof taskRelations.$inferSelect;
-export type NewTaskRelation = typeof taskRelations.$inferInsert;
-
 export type Notification = typeof notifications.$inferSelect;
-export type NewNotification = typeof notifications.$inferInsert;
-
 export type Job = typeof jobs.$inferSelect;
-export type NewJob = typeof jobs.$inferInsert;
-
 export type OutgoingWebhook = typeof outgoingWebhooks.$inferSelect;
-export type NewOutgoingWebhook = typeof outgoingWebhooks.$inferInsert;
-
 export type OutgoingWebhookDelivery = typeof outgoingWebhookDeliveries.$inferSelect;
-export type NewOutgoingWebhookDelivery = typeof outgoingWebhookDeliveries.$inferInsert;
-
-export type RateLimitCounter = typeof rateLimitCounters.$inferSelect;
-export type NewRateLimitCounter = typeof rateLimitCounters.$inferInsert;

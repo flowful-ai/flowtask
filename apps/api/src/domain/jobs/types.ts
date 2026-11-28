@@ -16,8 +16,6 @@ export const JOB_TYPES = {
   tasksTrashPurge: 'tasks.trash_purge',
 } as const;
 
-export type JobType = (typeof JOB_TYPES)[keyof typeof JOB_TYPES];
-
 /** What a handler sees of a claimed job. `attempts` already counts this run. */
 export interface ClaimedJob {
   id: string;

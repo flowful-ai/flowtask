@@ -1,7 +1,8 @@
-import { useState } from 'react';
-import { User, X, Check, Plus } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
+import { Check } from 'lucide-react';
 import clsx from 'clsx';
-import { Avatar, IconButton, Input, Popover, PopoverContent, PopoverTrigger } from '../ui';
+import { matchesMember } from '../../lib/members';
+import { Avatar, Input } from '../ui';
 
 export interface Assignee {
   id: string;
@@ -16,21 +17,14 @@ export interface PickerMember {
   user: Assignee;
 }
 
-interface AssigneePickerProps {
-  currentAssignees: Assignee[];
-  workspaceMembers: PickerMember[];
-  currentUserId?: string;
-  onAdd: (userId: string) => void;
-  onRemove: (userId: string) => void;
-  isLoading?: boolean;
-}
-
 export interface AssigneeOptionsProps {
   currentAssignees: Assignee[];
   workspaceMembers: PickerMember[];
   /** Called with the member's user id; the caller adds or removes. */
   onToggle: (userId: string) => void;
   isLoading?: boolean;
+  /** Rendered above the search box (e.g. a "current user" shortcut). */
+  header?: ReactNode;
 }
 
 /** Searchable member list (the body of the assignee popover); reusable in other popovers. */
@@ -39,17 +33,15 @@ export function AssigneeOptions({
   workspaceMembers,
   onToggle,
   isLoading,
+  header,
 }: AssigneeOptionsProps) {
   const [search, setSearch] = useState('');
   const assigneeIds = new Set(currentAssignees.map((a) => a.id));
-  const query = search.toLowerCase();
-  const filteredMembers = workspaceMembers.filter((member) => {
-    const name = member.user.name?.toLowerCase() || '';
-    return name.includes(query) || member.user.email.toLowerCase().includes(query);
-  });
+  const filteredMembers = workspaceMembers.filter((member) => matchesMember(member, search));
 
   return (
     <>
+      {header}
       <div className="p-2 border-b border-neutral-100">
         <Input
           size="sm"
@@ -102,107 +94,5 @@ export function AssigneeOptions({
         )}
       </div>
     </>
-  );
-}
-
-export function AssigneePicker({
-  currentAssignees,
-  workspaceMembers,
-  currentUserId,
-  onAdd,
-  onRemove,
-  isLoading,
-}: AssigneePickerProps) {
-  const [isOpen, setIsOpen] = useState(false);
-
-  const assigneeIds = new Set(currentAssignees.map((a) => a.id));
-  const isCurrentUserAssigned = currentUserId ? assigneeIds.has(currentUserId) : false;
-
-  const close = () => setIsOpen(false);
-
-  const handleToggle = (userId: string) => {
-    if (assigneeIds.has(userId)) onRemove(userId);
-    else onAdd(userId);
-    close();
-  };
-
-  return (
-    <div>
-      <div className="flex items-center space-x-2 text-sm font-medium text-neutral-500 mb-2">
-        <User className="w-4 h-4" aria-hidden />
-        <span>Assignees</span>
-      </div>
-
-      {currentAssignees.length > 0 && (
-        <ul className="flex flex-wrap gap-2 mb-2" aria-label="Current assignees">
-          {currentAssignees.map((assignee) => (
-            <li
-              key={assignee.id}
-              className="flex items-center gap-2 py-1 pl-2.5 pr-1 bg-neutral-100 rounded-full"
-            >
-              <Avatar
-                src={assignee.avatarUrl}
-                name={assignee.name}
-                email={assignee.email}
-                size="xs"
-              />
-              <span className="text-sm text-neutral-700">{assignee.name || assignee.email}</span>
-              <IconButton
-                label={`Unassign ${assignee.name || assignee.email}`}
-                size="xs"
-                icon={<X />}
-                onClick={() => onRemove(assignee.id)}
-                disabled={isLoading}
-                className="rounded-full"
-              />
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <div className="flex items-center gap-2">
-        {currentUserId && (
-          <button
-            type="button"
-            onClick={() => {
-              if (!isCurrentUserAssigned) onAdd(currentUserId);
-            }}
-            disabled={isLoading || isCurrentUserAssigned}
-            className={clsx(
-              'flex items-center space-x-1.5 px-3 py-1.5 text-sm rounded-lg border transition-colors',
-              'border-primary-200 text-primary-700 hover:border-primary-300 hover:text-primary-800 hover:bg-primary-50',
-              (isLoading || isCurrentUserAssigned) && 'opacity-50 cursor-not-allowed'
-            )}
-          >
-            <Check className="w-3.5 h-3.5" aria-hidden />
-            <span>Assign to me</span>
-          </button>
-        )}
-        <Popover open={isOpen} onOpenChange={(open) => (open ? setIsOpen(true) : close())}>
-          <PopoverTrigger asChild>
-            <button
-              type="button"
-              disabled={isLoading}
-              className={clsx(
-                'flex items-center space-x-1.5 px-3 py-1.5 text-sm rounded-lg border border-dashed transition-colors',
-                'border-neutral-300 text-neutral-500 hover:border-neutral-400 hover:text-neutral-600',
-                isLoading && 'opacity-50 cursor-not-allowed'
-              )}
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden />
-              <span>Add assignee</span>
-            </button>
-          </PopoverTrigger>
-          <PopoverContent className="w-64 p-0 overflow-hidden" aria-label="Pick an assignee">
-            <AssigneeOptions
-              currentAssignees={currentAssignees}
-              workspaceMembers={workspaceMembers}
-              onToggle={handleToggle}
-              isLoading={isLoading}
-            />
-          </PopoverContent>
-        </Popover>
-      </div>
-    </div>
   );
 }

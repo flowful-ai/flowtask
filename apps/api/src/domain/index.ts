@@ -26,6 +26,7 @@ export * from './project/types.js';
 // Workspace domain
 export * from './workspace/service.js';
 export * from './workspace/types.js';
+export { toError } from './workspace/errors.js';
 
 // Smart View domain
 export * from './smart-view/service.js';

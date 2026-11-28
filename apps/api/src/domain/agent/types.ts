@@ -1,12 +1,5 @@
 import type { Agent } from '../../db/index.js';
-import type {
-  CreateAgent,
-  UpdateAgent,
-  AIModel,
-  AgentExecution,
-  RunAgent,
-  ApiKeyProvider,
-} from '@flowtask/shared';
+import type { CreateAgent, UpdateAgent, AIModel, ApiKeyProvider } from '@flowtask/shared';
 
 export interface AgentWithRelations extends Agent {
   // Additional computed fields
@@ -39,16 +32,6 @@ export interface AgentListOptions {
   filters?: AgentFilters;
   sortBy?: 'name' | 'created_at';
   sortOrder?: 'asc' | 'desc';
-}
-
-export interface AgentRunInput extends RunAgent {
-  agentId: string;
-  userId: string;
-}
-
-export interface AgentRunResult {
-  execution: AgentExecution;
-  response: string;
 }
 
 export * from './tools.js';

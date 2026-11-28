@@ -2,7 +2,12 @@ import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { getDatabase } from '../db/index.js';
-import { SmartViewService, TaskService, toSmartViewDto } from '../domain/index.js';
+import {
+  SmartViewService,
+  TaskService,
+  toPublicShareSummary,
+  toSmartViewDto,
+} from '../domain/index.js';
 import { hasPermission } from '../auth/index.js';
 import {
   CreateSmartViewSchema,
@@ -13,8 +18,10 @@ import {
 import {
   executeSmartViewTaskList,
   isFilterGroupValue,
-  smartViewUsesCurrentUserTemplate,
   SMART_VIEW_MAX_LIMIT,
+} from '../domain/smart-view/task-list.js';
+import {
+  smartViewUsesCurrentUserTemplate,
   UNSUPPORTED_PUBLIC_FILTER_CODE,
   UNSUPPORTED_PUBLIC_FILTER_MESSAGE,
   readTimezoneHeader,
@@ -263,15 +270,10 @@ smartViews.post(
       }
     );
 
-    const { passwordHash, ...safeShare } = share;
     return c.json(
       {
         success: true,
-        data: {
-          ...safeShare,
-          hasPassword: Boolean(passwordHash),
-          shareUrl: shareUrl(share.token),
-        },
+        data: { ...toPublicShareSummary(share), shareUrl: shareUrl(share.token) },
       },
       201
     );

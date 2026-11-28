@@ -16,7 +16,7 @@ import {
   type TaskState,
   type User,
 } from '../../db/index.js';
-import { formatTaskKey } from '@flowtask/shared';
+import { formatTaskKey, groupBy } from '@flowtask/shared';
 import type { DbExecutor } from './db.js';
 import type { TaskExternalLink, TaskRef, TaskRow, TaskWithRelations } from './types.js';
 
@@ -47,17 +47,6 @@ export type TaskRowWithJoins = {
 
 function isExternalType(value: string): value is TaskExternalLink['externalType'] {
   return value === 'github_issue' || value === 'github_pr';
-}
-
-function groupBy<T>(rows: readonly T[], key: (row: T) => string): Map<string, T[]> {
-  const map = new Map<string, T[]>();
-  for (const row of rows) {
-    const k = key(row);
-    const list = map.get(k);
-    if (list) list.push(row);
-    else map.set(k, [row]);
-  }
-  return map;
 }
 
 /** Load assignees, labels, external links and sub-task counts for task rows. */

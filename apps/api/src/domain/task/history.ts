@@ -16,8 +16,8 @@ import {
   tasks,
   users,
 } from '../../db/index.js';
-import { isJsonObject, toJsonValue, ok, err, type JsonValue, type Result } from '@flowtask/shared';
-import { toError } from './errors.js';
+import { isJsonObject, toJsonValue, ok, type JsonValue, type Result } from '@flowtask/shared';
+import { attempt } from '../workspace/errors.js';
 import { selectTaskRefs, toTaskRef } from './queries.js';
 import type { TaskEventType, TaskRef } from './types.js';
 
@@ -79,7 +79,7 @@ export class TaskHistoryService {
     taskId: string,
     options: { cursor?: string; limit?: number } = {}
   ): Promise<Result<TaskHistoryPage, Error>> {
-    try {
+    return attempt(async () => {
       const limit = Math.max(1, Math.min(100, options.limit ?? 50));
       const cursor = decodeKeysetCursor(options.cursor);
       const conditions = [eq(taskEvents.taskId, taskId)];
@@ -263,8 +263,6 @@ export class TaskHistoryService {
       const nextCursor =
         rows.length > limit && last ? encodeKeysetCursor({ ts: last.cursorTs, id: last.id }) : null;
       return ok({ items, nextCursor });
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 }

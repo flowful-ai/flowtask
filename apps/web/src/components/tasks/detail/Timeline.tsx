@@ -24,9 +24,9 @@ import {
 } from '../../ui';
 import type { PickerMember } from '../AssigneePicker';
 import { formatDateTime, relativeTime } from '../../../lib/time';
+import { priorityLabel } from '../../../lib/priority';
 import { CommentComposer } from './CommentComposer';
 import { Markdown } from './Markdown';
-import { priorityLabel } from './types';
 
 type TimelineEntry =
   | { kind: 'event'; at: string; id: string; event: TaskHistoryItemDto }

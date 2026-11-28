@@ -45,10 +45,15 @@ function unique(ids: readonly string[]): string[] {
   return [...new Set(ids)];
 }
 
-export interface StateSnapshot {
+/** A state as event metadata, notifications and webhooks carry it. */
+export type StateSnapshot = {
   id: string;
   name: string;
   category: string;
+};
+
+export function toStateSnapshot(state: StateSnapshot): StateSnapshot {
+  return { id: state.id, name: state.name, category: state.category };
 }
 
 /**
@@ -74,10 +79,8 @@ export async function loadMoveStates(
   const target = rows.find((row) => row.id === toStateId);
   if (!target || target.projectId !== projectId)
     throw new TaskError('INVALID_STATE', 'State does not belong to this project', [toStateId]);
-  const snapshots = new Map<string, StateSnapshot>(
-    rows.map((row) => [row.id, { id: row.id, name: row.name, category: row.category }])
-  );
-  return { to: { id: target.id, name: target.name, category: target.category }, snapshots };
+  const snapshots = new Map(rows.map((row) => [row.id, toStateSnapshot(row)]));
+  return { to: toStateSnapshot(target), snapshots };
 }
 
 /** The state must belong to the project. Returns its category. */

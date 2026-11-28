@@ -21,7 +21,7 @@ import {
 import { CreateOutgoingWebhookSchema, UpdateOutgoingWebhookSchema } from '@flowtask/shared';
 import type { Result } from '@flowtask/shared';
 import { requireWorkspace } from '../lib/authorize.js';
-import { AppError, validationHook, handleRouteError } from '../lib/responses.js';
+import { fromResult, validationHook, handleRouteError } from '../lib/responses.js';
 
 const outgoingWebhookRoutes = new Hono();
 outgoingWebhookRoutes.onError(handleRouteError);
@@ -38,9 +38,9 @@ const IdParamSchema = z.object({ id: z.string().uuid() });
 /** Managing webhooks is a workspace setting (owner/admin). */
 const MANAGE = 'workspace:manage_settings';
 
+/** OutgoingWebhookError carries its own status, so the fallback is never used. */
 function unwrap<T>(result: Result<T, OutgoingWebhookError>): T {
-  if (result.ok) return result.value;
-  throw new AppError(result.error.status, result.error.code, result.error.message);
+  return fromResult(result, { code: 'INTERNAL', message: 'Outgoing webhook operation failed' });
 }
 
 /** Load the webhook and check the caller administers its workspace. */

@@ -10,7 +10,8 @@ import { and, desc, eq, isNull, or } from 'drizzle-orm';
 import type { Database } from '../../db/index.js';
 import { projects, taskRelations, tasks } from '../../db/index.js';
 import { ok, err, type Result, type TaskRelationType } from '@flowtask/shared';
-import { TaskError, toError } from './errors.js';
+import { attempt } from '../workspace/errors.js';
+import { TaskError } from './errors.js';
 import { selectTaskRefs, toTaskRef } from './queries.js';
 import { recordTaskEvents } from './service.js';
 import type { TaskRelationView } from './types.js';
@@ -33,7 +34,7 @@ export class TaskRelationService {
 
   /** All relations of a task, seen from that task. Relations to deleted tasks are hidden. */
   async list(taskId: string): Promise<Result<TaskRelationView[], Error>> {
-    try {
+    return attempt(async () => {
       const [outgoing, incoming] = await Promise.all([
         selectTaskRefs(this.db)
           .innerJoin(taskRelations, eq(taskRelations.relatedTaskId, tasks.id))
@@ -68,13 +69,11 @@ export class TaskRelationService {
       }
       views.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
       return ok(views);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   async add(input: AddRelationInput): Promise<Result<TaskRelationView, Error>> {
-    try {
+    return attempt(async () => {
       if (input.taskId === input.relatedTaskId) {
         throw new TaskError('INVALID_RELATION', 'A task cannot be related to itself');
       }
@@ -158,9 +157,7 @@ export class TaskRelationService {
       if (!list.ok) return list;
       const view = list.value.find((v) => v.id === relationId);
       return view ? ok(view) : err(new TaskError('RELATION_NOT_FOUND', 'Relation not found'));
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 
   /** Remove a relation that involves `taskId` (either side). */
@@ -170,7 +167,7 @@ export class TaskRelationService {
     removedBy: string | null,
     options?: { mcpClientId?: string | null }
   ): Promise<Result<void, Error>> {
-    try {
+    return attempt(async () => {
       await this.db.transaction(async (tx) => {
         const [row] = await tx
           .delete(taskRelations)
@@ -206,8 +203,6 @@ export class TaskRelationService {
         ]);
       });
       return ok(undefined);
-    } catch (error) {
-      return err(toError(error));
-    }
+    });
   }
 }

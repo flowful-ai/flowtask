@@ -28,7 +28,8 @@ import { Subtasks } from './Subtasks';
 import { Relations } from './Relations';
 import { Timeline } from './Timeline';
 import { CommentComposer } from './CommentComposer';
-import { taskKeyOf, type DetailState, type OpenTaskHandler, type TaskDetail } from './types';
+import { taskKeyOf } from '../../task-display/TaskCard';
+import type { DetailState, OpenTaskHandler, TaskDetail } from './types';
 
 export interface TaskDetailViewProps {
   taskId: string;
