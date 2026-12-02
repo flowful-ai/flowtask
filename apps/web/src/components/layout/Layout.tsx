@@ -447,8 +447,14 @@ export function Layout({ children }: LayoutProps) {
           </div>
         </header>
 
-        {/* Page content */}
-        <main id="main" tabIndex={-1} className="p-3 focus:outline-hidden sm:p-6 lg:p-10">
+        {/* Page content. Focus lands here from the skip link and from dialogs
+            returning focus after a click on empty page space; after a key press
+            that matches :focus-visible, so drop the global focus ring. */}
+        <main
+          id="main"
+          tabIndex={-1}
+          className="p-3 focus:outline-hidden focus-visible:ring-0 focus-visible:ring-offset-0 sm:p-6 lg:p-10"
+        >
           <ReconnectingBanner className="mb-4" />
           {noWorkspace ? (
             <NoWorkspaceState email={user?.email} onSignOut={() => void logout()} />
